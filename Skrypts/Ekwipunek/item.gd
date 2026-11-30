@@ -3,6 +3,7 @@ extends Resource
 
 const ODLEGLOSC_RZUTU := 1.0
 const MARGINES_SCIANY := 0.3
+const ZASIEG_HALASU_WYRZUCENIA := 5.0   # upuszczenie przedmiotu słychać z tej odległości
 
 @export var nazwa: String = "Przedmiot"
 @export_multiline var opis: String = ""
@@ -64,6 +65,7 @@ func wyrzuc(gracz: Node3D) -> bool:
 		push_warning("Item '%s': w modelu nie znaleziono przedmiot.gd, nie da się go podnieść" % nazwa)
 
 	_nadaj_ped(gracz, bryly)
+	Halas.zrob(gracz, punkt, ZASIEG_HALASU_WYRZUCENIA)
 
 	if jest_latarka and gracz.has_method("schowaj_latarke"):
 		gracz.call("schowaj_latarke")

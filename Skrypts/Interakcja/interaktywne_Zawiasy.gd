@@ -3,6 +3,7 @@ extends AnimatableBody3D
 # Obiekt otwierany jak w Phasmophobii: celujesz, przytrzymujesz LPM i ruszasz kamerą.
 # Punkt chwytu podąża za środkiem ekranu (kamera + ruch gracza), żadna oś nie jest blokowana.
 # Po puszczeniu LPM obiekt dalej się rusza z bezwładnością (można trzasnąć drzwiami).
+# Trzaśnięcie drzwiami robi hałas, który słyszy wróg (patrz Halas).
 #
 # USTAWIENIE:
 #  - węzeł AnimatableBody3D z tym skryptem stoi DOKŁADNIE w miejscu zawiasu
@@ -48,6 +49,11 @@ enum Typ { ZAWIAS, SZUFLADA }
 @export var dzwiek_odblokowanie: AudioStream
 @export var glosnosc_db: float = 0.0
 
+@export_group("Hałas (słyszy go wróg)")
+@export var halas_wlaczony: bool = true
+@export var halas_zasieg_max: float = 16.0           # zasięg przy pełnym trzaśnięciu
+@export_range(0.0, 1.0, 0.05) var halas_prog: float = 0.3   # wolniejszy ruch (0..1) jest cichy
+
 # odczytywane przez gracza (prefiks + tekst)
 var prompt_prefix: String = "[LPM] "
 var prompt_text: String = ""
@@ -69,6 +75,7 @@ var _gracz: Node3D
 var _chwyt_lok: Vector3 = Vector3.ZERO   # punkt chwytu w układzie obiektu
 var _chwyt_dyst: float = 1.0             # odległość kamera -> punkt chwytu w chwili złapania
 var _byl_otwarty: bool = false
+var _halas_do: int = 0                   # ms, do kiedy kolejny hałas jest zablokowany (jedno trzaśnięcie = jeden hałas)
 
 var _sfx: AudioStreamPlayer3D
 var _sfx_skrzyp: AudioStreamPlayer3D
@@ -115,6 +122,19 @@ func _zrob_sfx() -> AudioStreamPlayer3D:
 # E już nic nie robi (metoda zostaje, bo gracz po niej rozpoznaje obiekt i pokazuje napis)
 func interact(_gracz_arg = null) -> void:
 	pass
+
+
+# Pchnięcie z zewnątrz (np. wróg wchodzący w drzwi). Zwraca true, gdy drzwi ruszyły.
+# Szuflad, zablokowanych i już mocno otwartych drzwi nie rusza.
+func popchnij(sila: float = 3.0) -> bool:
+	if typ != Typ.ZAWIAS or zablokowane or _trzyma or absf(omega) > 1.0:
+		return false
+	var zakres := absf(_hi - _lo)
+	if absf(q) > zakres * 0.6:
+		return false
+	omega = (1.0 if _hi > 0.0 else -1.0) * sila
+	set_physics_process(true)
+	return true
 
 
 # ---------- Wejście: LPM ----------
@@ -229,16 +249,21 @@ func _physics_process(delta: float) -> void:
 			var dq := _blad_do_celownika(cam) * sledzenie
 			var limit := maks_krok_kat if typ == Typ.ZAWIAS else maks_krok_przesuw
 			dq = clampf(dq, -limit, limit)
-			var nowe := clampf(q + dq, _lo, _hi)
+			var chciane := q + dq
+			var nowe := clampf(chciane, _lo, _hi)
 			omega = lerpf(omega, (nowe - q) / maxf(delta, 0.0001), 0.5)
 			q = nowe
+			if nowe != chciane:
+				_halas(absf(omega) / _v_ref)   # trzaśnięcie o ogranicznik przy trzymaniu
 	else:
 		omega *= exp(-tlumienie * delta)
 		q += omega * delta
 		if q < _lo:
+			_halas(absf(omega) / _v_ref)
 			q = _lo
 			omega = absf(omega) * odbicie
 		elif q > _hi:
+			_halas(absf(omega) / _v_ref)
 			q = _hi
 			omega = -absf(omega) * odbicie
 
@@ -282,7 +307,18 @@ func _zastosuj() -> void:
 		position = _baza_poz + _baza_basis * (_os * q)
 
 
-# ---------- Dźwięki i napisy ----------
+# ---------- Dźwięki, hałas i napisy ----------
+
+# predkosc 0..1 (1 = pełne trzaśnięcie). Jedno trzaśnięcie = jeden hałas (blokada 0,4 s).
+func _halas(predkosc: float) -> void:
+	if not halas_wlaczony or predkosc < halas_prog:
+		return
+	var teraz := Time.get_ticks_msec()
+	if teraz < _halas_do:
+		return
+	_halas_do = teraz + 400
+	Halas.zrob(self, global_position, lerpf(4.0, halas_zasieg_max, clampf(predkosc, 0.0, 1.0)))
+
 
 func _dzwieki() -> void:
 	var otwarty := absf(q) > _eps
@@ -292,8 +328,10 @@ func _dzwieki() -> void:
 		_byl_otwarty = otwarty
 		if otwarty:
 			_zagraj(dzwiek_otwarcie)
+			_halas(predkosc * 0.6)   # szybkie otwarcie słychać, powolne nie
 		else:
 			_zagraj(dzwiek_zamkniecie, linear_to_db(maxf(predkosc, 0.15)))
+			_halas(predkosc)
 		_odswiez_prompt()
 
 	if dzwiek_skrzyp != null:

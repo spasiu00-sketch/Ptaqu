@@ -7,6 +7,8 @@ extends Node
 
 enum Strona { ZA_PLECAMI, LEWA, PRAWA, LOSOWA_BOCZNA }
 
+const AudioLoop := preload("res://Skrypts/MENU/audio_loop.gd")
+
 @export var wlaczony: bool = true
 
 @export_group("Szansa")
@@ -52,7 +54,7 @@ enum Strona { ZA_PLECAMI, LEWA, PRAWA, LOSOWA_BOCZNA }
 @export var znikaj_tylko_gdy_niezasloniety: bool = false   # false = Herobrine: znika zawsze, gdy wejdzie w kadr; true = ściana/kolizja między kamerą a stworem blokuje zniknięcie
 
 @export_group("Test")
-@export var tryb_testowy: bool = true
+@export var tryb_testowy: bool = true                    # skrót działa tylko w buildzie debug
 @export var klawisz_testowy: Key = KEY_F6
 @export var debug_widzenie: bool = false   # true = co 0,5 s pisze w konsoli diagnostykę widzenia stwora
 
@@ -65,6 +67,8 @@ var _zycie: float = 0.0
 var _do_sprawdzenia: float = 0.0
 var _cooldown_left: float = 0.0
 var _zobaczony_czas: float = -1.0   # -1 = jeszcze niezauważony
+var _punkty_cache: PackedVector3Array = PackedVector3Array()
+var _punkty_gotowe: bool = false
 
 
 func _ready() -> void:
@@ -113,7 +117,7 @@ func wymus() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not tryb_testowy or _kamera == null:
+	if not tryb_testowy or not OS.is_debug_build() or _kamera == null:
 		return
 	if event is InputEventKey and event.pressed and not event.echo \
 			and event.physical_keycode == klawisz_testowy:
@@ -166,6 +170,7 @@ func _pojaw() -> bool:
 	add_child(_stwor)
 	_stwor.top_level = true
 	_stwor.global_position = poz
+	_punkty_gotowe = false   # nowy model = punkty testowe do przeliczenia
 	var cel := Vector3(_kamera.global_position.x, poz.y, _kamera.global_position.z)
 	if not cel.is_equal_approx(poz):
 		_stwor.look_at(cel, Vector3.UP)   # patrzy na gracza
@@ -175,7 +180,8 @@ func _pojaw() -> bool:
 		_ambient = _zrob_odtwarzacz(dzwiek_ambient, glosnosc_db)
 		_ambient.position.y = wysokosc * 0.7
 		_stwor.add_child(_ambient)
-		_zapetl(dzwiek_ambient)
+		if not AudioLoop.zapetl(dzwiek_ambient):
+			_ambient.finished.connect(_ambient.play)   # np. WAV
 		_ambient.play()
 
 	_graj_3d(dzwiek_pojawienia, poz + Vector3.UP * wysokosc * 0.7, glosnosc_db)
@@ -289,7 +295,15 @@ func _zbierz_kolizje(wezel: Node, out: Array[RID]) -> void:
 
 # Punkty testowe liczone z PRAWDZIWEGO obrysu modelu (siatka 3x3x3 po jego AABB),
 # więc nie zależy od tego, gdzie model ma origin ani jaką ustawiłeś 'Wysokosc'.
+# Stwór stoi w miejscu, więc liczymy to raz na pojawienie, a nie co klatkę.
 func _punkty_testowe() -> PackedVector3Array:
+	if not _punkty_gotowe:
+		_punkty_cache = _policz_punkty()
+		_punkty_gotowe = true
+	return _punkty_cache
+
+
+func _policz_punkty() -> PackedVector3Array:
 	var out := PackedVector3Array()
 	var meshe: Array = _stwor.find_children("*", "GeometryInstance3D", true, false)
 	if _stwor is GeometryInstance3D:
@@ -358,6 +372,7 @@ func _znikaj(widziany: bool) -> void:
 	_stwor.queue_free()   # razem z nim znika też odtwarzacz ambientu
 	_stwor = null
 	_ambient = null
+	_punkty_gotowe = false
 
 
 # ---------- Dźwięk ----------
@@ -404,12 +419,3 @@ func _graj_3d(strumien: AudioStream, poz: Vector3, db: float, pitch: float = 1.0
 	p.global_position = poz
 	p.finished.connect(p.queue_free)
 	p.play()
-
-
-func _zapetl(strumien: AudioStream) -> void:
-	if strumien is AudioStreamOggVorbis:
-		(strumien as AudioStreamOggVorbis).loop = true
-	elif strumien is AudioStreamMP3:
-		(strumien as AudioStreamMP3).loop = true
-	elif _ambient != null:
-		_ambient.finished.connect(_ambient.play)   # np. WAV

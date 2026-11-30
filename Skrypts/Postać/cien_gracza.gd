@@ -2,12 +2,12 @@ extends Node3D
 # Model gracza widoczny wyłącznie jako cień (kamera go nie renderuje).
 # Animacjami zajmuje się skrypt gracza, ten skrypt tylko chowa model przed kamerą.
 #
-# TRYB TESTOWY: klawisz F2 pokazuje model i odsuwa kamerę za plecy postaci,
+# TRYB TESTOWY (tylko build debug): klawisz F2 pokazuje model i odsuwa kamerę za plecy postaci,
 # żeby można było sprawdzić animację chodzenia. Ponowne F2 wraca do normalnego widoku.
 # Kamerą nie ruszamy bezpośrednio: ustawiamy graczowi camera_extra_offset,
 # dzięki temu nie psujemy kucania ani kołysania kamery.
 
-@export var tryb_testowy: bool = true                 # false = F2 nic nie robi (na wersję końcową)
+@export var tryb_testowy: bool = true                 # false = F2 nic nie robi; w wersji wydanej i tak jest wyłączone
 @export var klawisz_testowy: Key = KEY_F2
 @export var odsuniecie_kamery: float = 2.5            # ile metrów za plecami postaci w trybie testowym
 @export var podniesienie_kamery: float = 0.4          # ile metrów wyżej w trybie testowym
@@ -28,7 +28,7 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not tryb_testowy:
+	if not tryb_testowy or not OS.is_debug_build():
 		return
 	if event is InputEventKey and event.pressed and not event.echo \
 			and event.physical_keycode == klawisz_testowy:

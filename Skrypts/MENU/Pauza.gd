@@ -4,9 +4,9 @@ extends CanvasLayer
 # i przypisz ten skrypt. Gracz jest szukany automatycznie (pole 'Gracz' opcjonalne).
 #
 # Esc nie otwiera pauzy, gdy: jest otwarty ekwipunek (Esc go zamyka), gracz nie żyje,
-# trwa intro. W opcjach Esc wraca do menu pauzy.
+# trwa intro, albo sterowanie jest zablokowane (np. debug menu). W opcjach Esc wraca do menu pauzy.
 
-@export var gracz: CharacterBody3D
+@export var gracz: Gracz
 @export var font: Font                       # ta sama czcionka co w intro (Monocraft.ttf)
 @export var tytul: String = "PAUZA"
 @export var rozmiar_czcionki: int = 32
@@ -53,9 +53,15 @@ func _ready() -> void:
 func _znajdz_gracza() -> void:
 	if gracz != null:
 		return
-	var znalezione := get_tree().root.find_children("*", "CharacterBody3D", true, false)
-	if not znalezione.is_empty():
-		gracz = znalezione[0] as CharacterBody3D
+	# nie bierzemy pierwszego CharacterBody3D: wróg (Lowca) też nim jest
+	for n in get_tree().root.find_children("*", "CharacterBody3D", true, false):
+		if n is Gracz:
+			gracz = n as Gracz
+			return
+
+
+func _gracz_ok() -> bool:
+	return gracz != null and is_instance_valid(gracz)
 
 
 func _font_zastepczy() -> Font:
@@ -205,7 +211,7 @@ func _klik() -> void:
 func _process(_delta: float) -> void:
 	# Zapamiętujemy stan ekwipunku z poprzedniej klatki: gracz zamyka go na tym samym Esc,
 	# więc w _input nie wiemy, czy zdążył to już zrobić.
-	if gracz != null and is_instance_valid(gracz) and not _otwarta:
+	if _gracz_ok() and not _otwarta:
 		_inv_otwarty = bool(gracz.call("_inventory_open"))
 
 
@@ -225,8 +231,11 @@ func _input(event: InputEvent) -> void:
 
 	if _inv_otwarty:
 		return
-	if gracz != null and is_instance_valid(gracz) and bool(gracz.call("is_dead")):
-		return
+	if _gracz_ok():
+		if bool(gracz.call("is_dead")):
+			return
+		if gracz.kontrola_zablokowana:
+			return   # np. otwarte debug menu
 
 	get_viewport().set_input_as_handled()
 	pauzuj()
@@ -252,8 +261,11 @@ func wznow() -> void:
 	get_tree().paused = false
 	# klatka zwłoki: gracz mógł w tym samym Esc ustawić kursor na widoczny
 	await get_tree().process_frame
-	if not _otwarta:
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if _otwarta:
+		return
+	if _gracz_ok() and gracz.kontrola_zablokowana:
+		return   # sterowanie zablokowane (np. debug menu): kursor ma zostać widoczny
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func _pokaz_glowne() -> void:

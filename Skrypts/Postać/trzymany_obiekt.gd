@@ -28,6 +28,7 @@ var _baza: Transform3D
 var _pivot: Vector3
 var _ray: RayCast3D
 var _energia: float = 1.0
+var _dim: float = 1.0                       # aktualny mnożnik jasności (dla Flashlight idzie do dim_factor)
 
 
 func _ready() -> void:
@@ -79,6 +80,8 @@ func _wyklucz_dzieci(wezel: Node) -> void:
 func _process(delta: float) -> void:
 	if _ray == null or not is_instance_valid(_ray) or not _ray.is_inside_tree():
 		return
+	if not visible:
+		return   # ukryta ręka (latarka schowana): nie ma po co liczyć
 
 	var cofniecie := 0.0
 	if _ray.is_colliding():
@@ -98,5 +101,11 @@ func _process(delta: float) -> void:
 	transform = transform.interpolate_with(cel, t)
 
 	if przyciemnianie_przy_scianie > 0.0 and swiatlo and is_instance_valid(swiatlo):
-		var cel_energia := _energia * (1.0 - przyciemnianie_przy_scianie * wspolczynnik)
-		swiatlo.light_energy = lerpf(swiatlo.light_energy, cel_energia, t)
+		var cel_dim := 1.0 - przyciemnianie_przy_scianie * wspolczynnik
+		_dim = lerpf(_dim, cel_dim, t)
+		if swiatlo is Flashlight:
+			# Flashlight sam ustawia light_energy co klatkę (base_energy * dim_factor),
+			# więc przyciemniamy go przez dim_factor, a nie przez light_energy
+			(swiatlo as Flashlight).dim_factor = _dim
+		else:
+			swiatlo.light_energy = _energia * _dim

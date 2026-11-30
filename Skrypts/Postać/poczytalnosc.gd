@@ -6,7 +6,7 @@ extends Node
 # i przypisz ten skrypt. Nie trzeba zmieniać żadnego innego pliku.
 #
 # Spada: w ciemności, gdy widać oczy, gdy w pobliżu jest wróg (grupa "wrog", patrz lowca.gd).
-# Rośnie: gdy stoisz w świetle lampy. Latarka (naładowana) = bez zmian.
+# Rośnie: gdy stoisz w świetle lampy (bez ściany między lampą a Tobą). Latarka (naładowana) = bez zmian.
 # Im niższa poczytalność, tym: częstsze oczy / stwór / glitche / migotanie lamp, szepty,
 # szybsze bicie serca, zniekształcony obraz. Przy 0 gracz powoli traci życie.
 #
@@ -67,6 +67,8 @@ void fragment() {
 @export var regeneracja_w_swietle: float = 1.2
 @export var min_energia_lampy: float = 0.2          # słabsza lampa (np. w trakcie migotania) nie liczy się jako światło
 @export_range(0.1, 1.0, 0.05) var zasieg_lampy_mnoznik: float = 0.7
+@export var lampa_wymaga_widocznosci: bool = true   # true = ściana między lampą a graczem blokuje regenerację
+@export_flags_3d_physics var maska_scian: int = 1
 @export var obrazenia_przy_zerze: float = 1.0       # HP na sekundę, gdy poczytalność = 0 (0 = wyłączone)
 
 @export_group("Skutki")
@@ -283,9 +285,23 @@ func _czy_w_swietle() -> bool:
 			zasieg = (l as SpotLight3D).spot_range
 		else:
 			continue
-		if l.global_position.distance_to(poz) <= zasieg * zasieg_lampy_mnoznik:
-			return true
+		if l.global_position.distance_to(poz) > zasieg * zasieg_lampy_mnoznik:
+			continue
+		if lampa_wymaga_widocznosci and not _bez_przeszkod(l.global_position, poz):
+			continue
+		return true
 	return false
+
+
+# Czy między lampą a graczem nie ma ściany (start 0,4 m od lampy, żeby nie trafić w jej oprawę)
+func _bez_przeszkod(od: Vector3, cel: Vector3) -> bool:
+	var kier := cel - od
+	var d := kier.length()
+	if d < 0.8:
+		return true
+	var start := od + kier / d * 0.4
+	var q := PhysicsRayQueryParameters3D.create(start, cel, maska_scian, [gracz.get_rid()])
+	return gracz.get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 
 
 # ---------- Cele efektów ----------
@@ -474,6 +490,12 @@ func _szept_tick(delta: float) -> void:
 
 func _serce_tick() -> void:
 	if dzwiek_serca == null:
+		return
+	# serce zmęczenia (gracz) ma pierwszeństwo: dwa bicia naraz się nakładały
+	var serce_gracza := gracz.heart_player
+	if serce_gracza != null and serce_gracza.playing:
+		if _serce.playing:
+			_serce.stop()
 		return
 	var k := clampf((_t - 0.5) / 0.5, 0.0, 1.0)
 	if k > 0.01:

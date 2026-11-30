@@ -9,6 +9,7 @@ class_name JumpscareTrigger
 @export var czas_pokazania: float = 0.8
 @export var sila_wstrzasu: float = 0.15
 @export var blysk: bool = true
+@export var szok_poczytalnosci: float = 8.0   # ile poczytalności zabiera jumpscare (0 = nic)
 
 var _uzyty: bool = false
 var _straszak: Node3D
@@ -26,12 +27,16 @@ func _ready() -> void:
 func _on_body_entered(body: Node3D) -> void:
 	if _uzyty and tylko_raz:
 		return
-	if not (body is CharacterBody3D):
+	if not (body is Gracz):   # wróg (Lowca) też jest CharacterBody3D i nie może tego odpalać
 		return
 	_uzyty = true
 	if opoznienie > 0.0:
-		await get_tree().create_timer(opoznienie).timeout
-	_odpal()
+		# tween należy do tego węzła: jeśli zniknie, callback się nie odpali (zamiast błędu po await)
+		var tw := create_tween()
+		tw.tween_interval(opoznienie)
+		tw.tween_callback(_odpal)
+	else:
+		_odpal()
 
 
 func _odpal() -> void:
@@ -39,19 +44,28 @@ func _odpal() -> void:
 	if blysk:
 		_blysk()
 	_wstrzas()
+	_szok()
 
-	var warstwa_obrazu: CanvasLayer = null
 	if obraz:
-		warstwa_obrazu = _pokaz_obraz()
+		_pokaz_obraz()
 	if _straszak:
 		_straszak.visible = true
+		var tw := create_tween()
+		tw.tween_interval(czas_pokazania)
+		tw.tween_callback(_schowaj_straszaka)
 
-	if warstwa_obrazu or _straszak:
-		await get_tree().create_timer(czas_pokazania).timeout
-		if is_instance_valid(warstwa_obrazu):
-			warstwa_obrazu.queue_free()
-		if _straszak:
-			_straszak.visible = false
+
+func _schowaj_straszaka() -> void:
+	if _straszak:
+		_straszak.visible = false
+
+
+func _szok() -> void:
+	if szok_poczytalnosci <= 0.0:
+		return
+	var p := get_tree().get_first_node_in_group("poczytalnosc") as Poczytalnosc
+	if p != null:
+		p.szok(szok_poczytalnosci, false)   # bez glitcha: jumpscare ma już własny błysk
 
 
 func _zagraj_dzwiek() -> void:
@@ -66,7 +80,7 @@ func _zagraj_dzwiek() -> void:
 	odtwarzacz.play()
 
 
-func _pokaz_obraz() -> CanvasLayer:
+func _pokaz_obraz() -> void:
 	var warstwa := CanvasLayer.new()
 	warstwa.layer = 101
 	get_tree().root.add_child(warstwa)
@@ -80,7 +94,11 @@ func _pokaz_obraz() -> CanvasLayer:
 	tekstura.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	tekstura.size = get_viewport().get_visible_rect().size
 	tekstura.position = Vector2.ZERO
-	return warstwa
+
+	# tween na samej warstwie: sprząta ją niezależnie od tego, czy trigger jeszcze istnieje
+	var tw := warstwa.create_tween()
+	tw.tween_interval(czas_pokazania)
+	tw.tween_callback(warstwa.queue_free)
 
 
 func _blysk() -> void:
@@ -96,7 +114,7 @@ func _blysk() -> void:
 	prostokat.size = get_viewport().get_visible_rect().size
 	prostokat.position = Vector2.ZERO
 
-	var tween := create_tween()
+	var tween := warstwa.create_tween()
 	tween.tween_property(prostokat, "color:a", 0.0, 0.25)
 	tween.tween_callback(warstwa.queue_free)
 
@@ -110,18 +128,19 @@ func _wstrzas() -> void:
 		return
 
 	var gracz := kamera.get_parent()
-	var tween := create_tween()
 
 	if gracz != null and gracz.get("shake_offset") != null:
+		var tween := gracz.create_tween()   # tween na graczu: wstrząs zawsze się wyzeruje
 		for i in 8:
 			var losowy := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * sila_wstrzasu
 			tween.tween_property(gracz, "shake_offset", losowy, 0.04)
 		tween.tween_property(gracz, "shake_offset", Vector2.ZERO, 0.06)
 		return
 
+	var tween2 := kamera.create_tween()
 	for i in 8:
-		var losowy := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * sila_wstrzasu
-		tween.tween_property(kamera, "h_offset", losowy.x, 0.04)
-		tween.parallel().tween_property(kamera, "v_offset", losowy.y, 0.04)
-	tween.tween_property(kamera, "h_offset", 0.0, 0.06)
-	tween.parallel().tween_property(kamera, "v_offset", 0.0, 0.06)
+		var losowy2 := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * sila_wstrzasu
+		tween2.tween_property(kamera, "h_offset", losowy2.x, 0.04)
+		tween2.parallel().tween_property(kamera, "v_offset", losowy2.y, 0.04)
+	tween2.tween_property(kamera, "h_offset", 0.0, 0.06)
+	tween2.parallel().tween_property(kamera, "v_offset", 0.0, 0.06)

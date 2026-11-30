@@ -1,7 +1,8 @@
 class_name Lowca
 extends CharacterBody3D
-# Wróg z AI: patroluje, słyszy hałas (sprint, kroki, trzaskanie drzwiami), widzi gracza
-# (zasięg zależy od latarki i kucania), goni, szuka, atakuje i otwiera drzwi (InteraktywnyZawias).
+# Wróg z AI: patroluje, słyszy hałas (sprint, kroki, trzaskanie drzwiami, rzucone przedmioty,
+# lądowanie), widzi gracza (zasięg zależy od latarki i kucania), goni, szuka, atakuje
+# i otwiera drzwi (InteraktywnyZawias).
 # Latarka skierowana na wroga przez ~1,5 s ogłusza go na chwilę.
 #
 # USTAWIENIE:
@@ -11,9 +12,10 @@ extends CharacterBody3D
 #     Bez siatki wróg idzie "na wprost" i ślizga się po ścianach.
 #  3. Punkty patrolu: Marker3D w grupie "punkt_patrolu" albo przypisz je w polu 'Punkty Patrolu'.
 #  4. Ustaw wroga daleko od startu gracza; budzi się po 'Opoznienie Startu' sekundach.
+#  5. W scenie gracza dodaj Node "HalasGracza" (halas_gracza.gd), żeby wróg słyszał lądowanie.
 #
 # API: wymus_poscig(), uspij(), obudz(), uslysz(pozycja, promien)
-#  np. z drzwi: get_tree().call_group("wrog", "uslysz", global_position, 12.0)
+#  hałas z dowolnego miejsca: Halas.zrob(self, global_position, 12.0)
 # Debug: F9 = wymuś pościg (tylko build debug)
 
 enum Stan { USPIONY, PATROL, SLEDZENIE, POSCIG, SZUKANIE, ATAK, ODPOCZYNEK, OGLUSZONY }
@@ -35,6 +37,7 @@ const AudioLoop := preload("res://Skrypts/MENU/audio_loop.gd")
 @export var predkosc_poscigu: float = 4.6               # gracz: chód 4.0, sprint 7.0
 @export var przyspieszenie: float = 14.0
 @export var predkosc_obrotu: float = 6.0
+@export var czas_zaklinowania: float = 4.0              # tyle s bez postępu w drodze = wybiera nowy cel (np. zablokowane drzwi)
 
 @export_group("Wzrok")
 @export var zasieg_wzroku: float = 10.0
@@ -48,6 +51,7 @@ const AudioLoop := preload("res://Skrypts/MENU/audio_loop.gd")
 @export var zasieg_sprint: float = 16.0
 @export var zasieg_chod: float = 8.0
 @export var zasieg_kucanie: float = 2.5
+@export_range(0.1, 1.0, 0.05) var tlumienie_scian: float = 0.6   # hałas za ścianą słychać w tym ułamku promienia
 
 @export_group("Pościg i atak")
 @export var czas_zgubienia: float = 6.0                 # tyle s bez widzenia = przechodzi do szukania
@@ -129,6 +133,10 @@ var _odp_oslep: float = 0.0
 var _czas_daleko: float = 0.0
 var _dyst_kroku: float = 0.0
 
+var _chce_isc: bool = false          # w tej klatce wróg próbuje dojść do celu
+var _poz_postepu: Vector3 = Vector3.ZERO
+var _t_postepu: float = 0.0
+
 var _anim: AnimationPlayer
 var _anim_teraz: StringName = &""
 var _anim_cache: Dictionary = {}
@@ -202,6 +210,7 @@ func obudz() -> void:
 
 func uspij() -> void:
 	_ustaw_stan(Stan.USPIONY)
+	_opoznienie = INF   # bez tego _physics_process budzi wroga w następnej klatce
 	visible = false
 	collision_layer = 0
 	velocity = Vector3.ZERO
@@ -217,11 +226,30 @@ func wymus_poscig() -> void:
 	_zacznij_poscig()
 
 
+# Hałas w punkcie 'poz' o promieniu 'promien' (np. Halas.zrob). Ściany tłumią dźwięk.
 func uslysz(poz: Vector3, promien: float) -> void:
 	if _stan == Stan.USPIONY:
 		return
-	if global_position.distance_to(poz) <= promien:
-		_uslyszano(poz)
+	var d := global_position.distance_to(poz)
+	if d > promien:
+		return
+	if d > promien * tlumienie_scian and not _dzwiek_dociera(poz):
+		return
+	_uslyszano(poz)
+
+
+func _dzwiek_dociera(poz: Vector3) -> bool:
+	if gracz == null:
+		return true
+	var cel := global_position + Vector3.UP * 1.2
+	var od := poz + Vector3.UP
+	var kier := cel - od
+	var dl := kier.length()
+	if dl < 1.0:
+		return true
+	od += kier / dl * 0.6   # start tuż za źródłem, żeby nie trafić w samo źródło (np. drzwi)
+	var q := PhysicsRayQueryParameters3D.create(od, cel, maska_swiata, [get_rid(), gracz.get_rid()])
+	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 
 
 # 0..1: jak bardzo wróg zagraża graczowi (czyta to Poczytalnosc)
@@ -281,6 +309,7 @@ func _physics_process(delta: float) -> void:
 	_sprawdz_sluch(delta)
 	_aktualizuj_czujnosc(delta)
 
+	_chce_isc = false
 	match _stan:
 		Stan.PATROL:
 			_stan_patrol(delta)
@@ -302,6 +331,7 @@ func _physics_process(delta: float) -> void:
 
 	move_and_slide()
 	_po_ruchu(delta)
+	_sprawdz_postep(delta)
 
 
 func _grawitacja(delta: float) -> void:
@@ -309,6 +339,33 @@ func _grawitacja(delta: float) -> void:
 		velocity.y = minf(velocity.y, 0.0)
 	else:
 		velocity.y -= _g * delta
+
+
+# Wróg idzie do celu, ale stoi w miejscu (zablokowane drzwi, zaklinowanie): wybiera nowy cel.
+func _sprawdz_postep(delta: float) -> void:
+	if not _chce_isc:
+		_t_postepu = 0.0
+		_poz_postepu = global_position
+		return
+	if global_position.distance_to(_poz_postepu) > 0.6:
+		_poz_postepu = global_position
+		_t_postepu = 0.0
+		return
+	_t_postepu += delta
+	if _t_postepu < maxf(czas_zaklinowania, 0.5):
+		return
+	_t_postepu = 0.0
+	_poz_postepu = global_position
+	if debug_stan:
+		print("[lowca] zaklinowany w stanie ", Stan.keys()[_stan], ", wybiera nowy cel")
+	match _stan:
+		Stan.PATROL:
+			_ma_cel_patrolu = false
+			_czeka = 0.0
+		Stan.SLEDZENIE, Stan.SZUKANIE:
+			_ustaw_stan(Stan.PATROL)
+		_:
+			pass   # w pościgu zostaje: zgubienie gracza załatwia czas_zgubienia
 
 
 # ---------- Stany ----------
@@ -322,6 +379,7 @@ func _ustaw_stan(s: Stan) -> void:
 	_czeka = 0.0
 	_bez_widzenia = 0.0
 	_przelicz_t = 0.0
+	_t_postepu = 0.0
 	_anim_teraz = &""
 	if s == Stan.SZUKANIE:
 		_cel_szukania = _ostatnia_poz
@@ -424,7 +482,8 @@ func _zadaj_cios() -> void:
 	var p := _poczytalnosc()
 	if p != null:
 		p.zmniejsz(sanity_za_cios)
-	var tw := create_tween()
+	# tween na graczu (nie na wrogu): jeśli wróg zniknie w trakcie, wstrząs i tak się wyzeruje
+	var tw := gracz.create_tween()
 	for i in 5:
 		var losowy := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * 0.12
 		tw.tween_property(gracz, "shake_offset", losowy, 0.04)
@@ -498,6 +557,9 @@ func _aktualizuj_czujnosc(delta: float) -> void:
 
 
 func _promien_halasu() -> float:
+	# noclip w debug menu zatrzymuje fizykę gracza: bez tego _h_speed zamarza i wróg słyszy go wiecznie
+	if not gracz.is_physics_processing():
+		return 0.0
 	if float(gracz.get("_h_speed")) < 0.5:
 		return 0.0
 	if gracz.get("_sprinting"):
@@ -582,6 +644,7 @@ func _idz_do(cel: Vector3, predkosc: float, delta: float) -> bool:
 	kier.y = 0.0
 	if kier.length() < 0.05:
 		kier = Vector3(cel.x - global_position.x, 0.0, cel.z - global_position.z)
+	_chce_isc = true
 	_ruch(kier.normalized(), predkosc, delta)
 	return false
 
@@ -695,7 +758,7 @@ func _po_ruchu(delta: float) -> void:
 	for i in get_slide_collision_count():
 		var d := get_slide_collision(i).get_collider() as InteraktywnyZawias
 		if d != null:
-			_otworz_drzwi(d)
+			d.popchnij(3.0)   # zablokowane drzwi i szuflady same odmówią
 
 	var h := Vector2(velocity.x, velocity.z).length()
 	if h > 0.3 and is_on_floor():
@@ -704,17 +767,6 @@ func _po_ruchu(delta: float) -> void:
 			_dyst_kroku = 0.0
 			_krok()
 	_animuj()
-
-
-func _otworz_drzwi(d: InteraktywnyZawias) -> void:
-	if d.zablokowane or absf(d.omega) > 1.0:
-		return
-	var zakres := absf(d._hi - d._lo)
-	if absf(d.q) > zakres * 0.6:
-		return
-	var znak := 1.0 if d._hi > 0.0 else -1.0
-	d.omega = znak * 3.0
-	d.set_physics_process(true)
 
 
 func _krok() -> void:
