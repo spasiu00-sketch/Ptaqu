@@ -121,6 +121,12 @@ const INPUT_KEYS := {
 @export var footstep_volume_db: float = 0.0
 @export var debug_footsteps: bool = false
 
+@export_group("Kroki - powierzchnie")
+@export var powierzchnie: Array[PowierzchniaKrokow] = []
+@export var terrain: Node3D                          # węzeł Terrain3D; puste = znajdzie sam
+@export_range(0.0, 1.0, 0.05) var teren_prog_mieszania: float = 0.5   # powyżej tej wartości liczy się tekstura "overlay"
+@export var teren_tolerancja_wysokosci: float = 0.35 # jak blisko terenu musi być podłoże, żeby uznać je za teren
+
 @export_group("Sprint - sapanie")
 @export var breath_sound: AudioStream
 @export var breath_volume_db: float = -4.0
@@ -170,6 +176,8 @@ const INPUT_KEYS := {
 @export var oczy_min_przerwa: float = 25.0
 @export var oczy_max_przerwa: float = 70.0
 @export var oczy_klawisz_testowy: Key = KEY_F5
+@export_group("Fizyka")
+@export var sila_pchania: float = 2.0
 
 var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
@@ -177,6 +185,8 @@ var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 var camera_base_pos: Vector3 = Vector3.ZERO
 
 var footstep_player: AudioStreamPlayer = null
+var _teren_szukany: bool = false
+var _ostatni_id_tekstury: int = -1
 var breath_player: AudioStreamPlayer = null
 var heart_player: AudioStreamPlayer = null
 var interact_ray: RayCast3D = null
@@ -265,6 +275,7 @@ func _ready() -> void:
 	_setup_inventory()
 	_setup_health()
 	_setup_oczy()
+	add_child(ChwytFizyki.new())
 	_setup_fatigue_blur()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -887,15 +898,97 @@ func _handle_footsteps(delta: float) -> void:
 
 
 func _play_step() -> void:
-	if not footstep_sounds.is_empty():
-		footstep_player.stream = footstep_sounds.pick_random()
+	var powierzchnia := _powierzchnia_pod_graczem()
+	var dzwieki: Array[AudioStream] = footstep_sounds
+	var korekta_db := 0.0
+	if powierzchnia != null and not powierzchnia.dzwieki.is_empty():
+		dzwieki = powierzchnia.dzwieki
+		korekta_db = powierzchnia.glosnosc_db
+
+	if not dzwieki.is_empty():
+		footstep_player.stream = dzwieki.pick_random()
 	if footstep_player.stream == null:
 		return
 	footstep_player.pitch_scale = randf_range(0.9, 1.1)
-	footstep_player.volume_db = footstep_volume_db + (crouch_footstep_db if _crouching else 0.0)
+	footstep_player.volume_db = footstep_volume_db + korekta_db + (crouch_footstep_db if _crouching else 0.0)
 	footstep_player.play()
 	if debug_footsteps:
-		print("krok")
+		print("krok: ", powierzchnia.nazwa if powierzchnia != null else "domyślna",
+				" (id tekstury terenu: ", _ostatni_id_tekstury, ")")
+
+
+# Zwraca powierzchnię, na której stoi gracz (grupa podłoża > tekstura Terrain3D), albo null.
+func _powierzchnia_pod_graczem() -> PowierzchniaKrokow:
+	_ostatni_id_tekstury = -1
+	if powierzchnie.is_empty():
+		return null
+
+	var query := PhysicsRayQueryParameters3D.create(
+			global_position + Vector3.UP * 0.2,
+			global_position + Vector3.DOWN * 3.0,
+			collision_mask, [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return null
+
+	# 1. Grupa podłoża (np. podłoga w budynku) - ma pierwszeństwo przed terenem
+	var obiekt := hit.get("collider") as Node
+	if obiekt != null:
+		var rodzic := obiekt.get_parent()
+		for p in powierzchnie:
+			if p == null or p.grupa == &"":
+				continue
+			if obiekt.is_in_group(p.grupa) or (rodzic != null and rodzic.is_in_group(p.grupa)):
+				return p
+
+	# 2. Tekstura namalowana w Terrain3D
+	var id := _id_tekstury_terenu(hit.position)
+	_ostatni_id_tekstury = id
+	if id >= 0:
+		for p in powierzchnie:
+			if p != null and p.id_tekstury == id:
+				return p
+	return null
+
+
+func _id_tekstury_terenu(poz: Vector3) -> int:
+	if terrain == null and not _teren_szukany:
+		_teren_szukany = true
+		terrain = _znajdz_terrain3d(get_tree().current_scene)
+		if terrain == null:
+			push_warning("Nie znaleziono węzła Terrain3D - przypisz 'Terrain' w Inspektorze gracza (grupa Kroki - powierzchnie)")
+	if terrain == null:
+		return -1
+
+	# Terrain3D 1.x: terrain.data, starsze wersje: terrain.storage
+	var dane = terrain.get("data")
+	if dane == null:
+		dane = terrain.get("storage")
+	if dane == null:
+		return -1
+
+	# Stoimy na czymś innym niż teren (np. podłoga budynku bez grupy) - domyślny dźwięk
+	var wysokosc = dane.get_height(poz)
+	if wysokosc == null or is_nan(wysokosc) or absf(wysokosc - poz.y) > teren_tolerancja_wysokosci:
+		return -1
+
+	# Vector3: x = tekstura bazowa, y = tekstura overlay, z = mieszanie (0..1)
+	var t = dane.get_texture_id(poz)
+	if not (t is Vector3) or is_nan(t.x):
+		return -1
+	return int(t.y) if t.z >= teren_prog_mieszania else int(t.x)
+
+
+func _znajdz_terrain3d(wezel: Node) -> Node3D:
+	if wezel == null:
+		return null
+	if wezel.get_class() == "Terrain3D":
+		return wezel as Node3D
+	for dziecko in wezel.get_children():
+		var znaleziony := _znajdz_terrain3d(dziecko)
+		if znaleziony != null:
+			return znaleziony
+	return null
 
 
 func _setup_sprint_audio() -> void:
@@ -1032,6 +1125,7 @@ func _physics_process(delta: float) -> void:
 	_apply_gravity_and_jump(delta)
 	_apply_movement(delta)
 	move_and_slide()
+	_pchaj_obiekty(Vector2(velocity.x, velocity.z).length())
 
 	_h_speed = Vector2(velocity.x, velocity.z).length()
 	_moving = is_on_floor() and _h_speed > MIN_MOVE_SPEED
@@ -1056,6 +1150,7 @@ func _physics_dead(delta: float) -> void:
 		velocity.y -= gravity * delta
 	move_and_slide()
 
+
 	_h_speed = 0.0
 	_moving = false
 	_sprinting = false
@@ -1064,6 +1159,19 @@ func _physics_dead(delta: float) -> void:
 	_update_animation()
 	_update_sprint_audio(delta)
 	_update_health_audio(delta)
+func _pchaj_obiekty(predkosc_h: float) -> void:
+	if predkosc_h < 0.1:
+		return
+	for i in get_slide_collision_count():
+		var k := get_slide_collision(i)
+		var b := k.get_collider() as RigidBody3D
+		if b == null:
+			continue
+		var kierunek := -k.get_normal()
+		kierunek.y = 0.0
+		if kierunek.is_zero_approx():
+			continue
+		b.apply_central_impulse(kierunek.normalized() * predkosc_h * sila_pchania)
 
 
 func _apply_gravity_and_jump(delta: float) -> void:

@@ -3,7 +3,8 @@ extends CanvasLayer
 # Użycie: Project Settings -> Globals -> Autoload -> dodaj ten skrypt, nazwa: DebugMenu.
 # (Jako autoload działa też wireframe, bo musi być włączony przed załadowaniem meshy.)
 # Menu blokuje sterowanie graczem (kontrola_zablokowana) i pokazuje kursor.
-# Skróty z innych skryptów nadal działają: F2 model-cień, F3 -10 HP, F4 +10 HP, F5 oczy, F6 stwór.
+# Skróty z innych skryptów nadal działają: F2 model-cień, F3 -10 HP, F4 +10 HP, F5 oczy, F6 stwór,
+# F7 -10 poczytalności, F8 +10 poczytalności, F9 pościg wroga.
 
 @export var klawisz: Key = KEY_F1
 @export var tylko_w_debug_buildzie: bool = true   # false = menu także w wersji wydanej
@@ -33,7 +34,6 @@ var _nastepne_szukanie: int = 0
 var _god: bool = false
 var _noclip: bool = false
 var _nieskonczona: bool = false
-var _drain_orig: float = 0.5
 var _spam_stwor: bool = false
 var _spam_orig: Dictionary = {}
 var _zapis_poz: Vector3 = Vector3.ZERO
@@ -42,6 +42,7 @@ var _zapis_ok: bool = false
 
 var _stwor_cache: CzarnyStwor
 var _glitch_cache: GlitchKamery
+var _san_cache: Poczytalnosc
 var _item_bat: Item
 var _item_test: Item
 
@@ -50,6 +51,8 @@ var _panel: PanelContainer
 var _tabs: TabContainer
 var _hud: Label
 var _lbl_ekw: Label
+var _lbl_san: Label
+var _lbl_wrog: Label
 var _lista_js: VBoxContainer
 var _opt_render: OptionButton
 var _checki: Array[Dictionary] = []
@@ -103,6 +106,8 @@ func _otworz() -> void:
 	_przebuduj_jumpscare()
 	_synchronizuj()
 	_odswiez_ekw()
+	_odswiez_san()
+	_odswiez_wrog()
 
 
 func _zamknij() -> void:
@@ -127,6 +132,7 @@ func _g() -> Gracz:
 	_noclip = false
 	_stwor_cache = null
 	_glitch_cache = null
+	_san_cache = null
 	if Time.get_ticks_msec() < _nastepne_szukanie:
 		return null
 	_nastepne_szukanie = Time.get_ticks_msec() + 500
@@ -177,6 +183,26 @@ func _glitch_kamery() -> GlitchKamery:
 	if not l.is_empty():
 		_glitch_cache = l[0] as GlitchKamery
 	return _glitch_cache
+
+
+func _poczytalnosc() -> Poczytalnosc:
+	if is_instance_valid(_san_cache):
+		return _san_cache
+	_san_cache = get_tree().get_first_node_in_group("poczytalnosc") as Poczytalnosc
+	return _san_cache
+
+
+func _wrogowie() -> Array[Lowca]:
+	var l: Array[Lowca] = []
+	for n in get_tree().get_nodes_in_group("wrog"):
+		if n is Lowca:
+			l.append(n as Lowca)
+	return l
+
+
+func _wrog() -> Lowca:
+	var l := _wrogowie()
+	return l[0] if not l.is_empty() else null
 
 
 func _inv() -> Node:
@@ -316,18 +342,11 @@ func _l_reload() -> void:
 		l.probuj_przeladowac()
 
 
+# Bateria jest uzupełniana co klatkę w _process (zużycie nie jest ruszane,
+# więc nie koliduje z mnożnikiem zużycia z Poczytalnosc)
 func _ustaw_nieskonczona(w: bool) -> void:
-	var l := _latarka()
-	if l == null:
-		return
-	if w and not _nieskonczona:
-		_drain_orig = l.drain_per_second
-		l.drain_per_second = 0.0
-		_nieskonczona = true
-	elif not w and _nieskonczona:
-		l.drain_per_second = _drain_orig
-		_nieskonczona = false
-	_log("nieskończona bateria: %s" % _nieskonczona)
+	_nieskonczona = w
+	_log("nieskończona bateria: %s" % w)
 
 
 # ---------- Akcje: ekwipunek ----------
@@ -484,6 +503,150 @@ func _przebuduj_jumpscare() -> void:
 		])
 
 
+# ---------- Akcje: poczytalność ----------
+
+func _san_zmien(v: float) -> void:
+	var p := _poczytalnosc()
+	if p == null:
+		_log("brak węzła Poczytalnosc pod graczem")
+		return
+	p.zmniejsz(-v)
+	_log("poczytalność %+.0f -> %.0f%%" % [v, p.procent()])
+	_odswiez_san()
+
+
+func _san_ustaw(procent: float) -> void:
+	var p := _poczytalnosc()
+	if p != null:
+		p.ustaw(p.maksimum * procent / 100.0)
+		_odswiez_san()
+
+
+func _san_szok() -> void:
+	var p := _poczytalnosc()
+	if p == null:
+		_log("brak węzła Poczytalnosc pod graczem")
+		return
+	p.szok(8.0, true)
+	_log("szok: -8 + glitch")
+	_odswiez_san()
+
+
+func _tekst_san() -> String:
+	var p := _poczytalnosc()
+	if p == null:
+		return "(brak węzła Poczytalnosc pod graczem)"
+	var t := PackedStringArray()
+	t.append("poczytalność: %.0f%% | niepoczytalność %.2f" % [p.procent(), p.poziom_strachu()])
+	t.append("w świetle lampy: %s | zmiana: %+.2f / s" % [
+		"TAK" if bool(p.get("_w_swietle")) else "NIE", p.zmiana_na_s])
+	t.append("lampy w scenie: %d (migoczące: %d)" % [
+		(p.get("_lampy") as Array).size(), (p.get("_migoty") as Array).size()])
+	var zagrozenie := 0.0
+	for w in _wrogowie():
+		zagrozenie = maxf(zagrozenie, w.zagrozenie())
+	t.append("zagrożenie od wroga: %.2f" % zagrozenie)
+	return "\n".join(t)
+
+
+func _odswiez_san() -> void:
+	if _lbl_san != null:
+		_lbl_san.text = _tekst_san()
+
+
+# ---------- Akcje: wróg ----------
+
+func _dla_wrogow(f: Callable) -> bool:
+	var l := _wrogowie()
+	if l.is_empty():
+		_log("brak wroga w scenie (grupa 'wrog')")
+		return false
+	for w in l:
+		f.call(w)
+	return true
+
+
+func _w_obudz() -> void:
+	if _dla_wrogow(func(w: Lowca) -> void: w.obudz()):
+		_log("obudzono wroga")
+
+
+func _w_uspij() -> void:
+	if _dla_wrogow(func(w: Lowca) -> void: w.uspij()):
+		_log("uśpiono wroga")
+
+
+func _w_poscig() -> void:
+	if _dla_wrogow(func(w: Lowca) -> void: w.wymus_poscig()):
+		_log("wymuszono pościg")
+
+
+func _oglusz_jednego(w: Lowca) -> void:
+	if int(w.get("_stan")) != Lowca.Stan.USPIONY:
+		w.call("_oglusz")
+
+
+func _w_oglusz() -> void:
+	if _dla_wrogow(_oglusz_jednego):
+		_log("ogłuszono wroga")
+
+
+func _przenies_jednego(w: Lowca, poz: Vector3) -> void:
+	w.obudz()
+	w.global_position = poz
+	w.velocity = Vector3.ZERO
+
+
+func _w_do_mnie() -> void:
+	var g := _g()
+	if g == null:
+		return
+	var poz := g.global_position + g.global_transform.basis.z * 8.0   # 8 m za plecami
+	if _dla_wrogow(_przenies_jednego.bind(poz)):
+		_log("wróg przeniesiony 8 m za plecy gracza")
+
+
+func _ja_do_wroga() -> void:
+	var g := _g()
+	var w := _wrog()
+	if g == null or w == null:
+		_log("brak wroga w scenie")
+		return
+	g.global_position = w.global_position - w.global_transform.basis.z * 3.0 + Vector3.UP * 0.5
+	g.velocity = Vector3.ZERO
+	_log("teleport 3 m przed wroga")
+
+
+func _tekst_wrog() -> String:
+	var l := _wrogowie()
+	if l.is_empty():
+		return "(brak wroga w scenie)"
+	var t := PackedStringArray()
+	for w in l:
+		var stan := int(w.get("_stan"))
+		t.append("%s: %s" % [w.name, Lowca.Stan.keys()[stan]])
+		if stan == Lowca.Stan.USPIONY:
+			t.append("  budzi się za %.0f s (jeśli aktywny)" % maxf(float(w.get("_opoznienie")), 0.0))
+			continue
+		t.append("  czujność %.2f | widzi: %s | linia wzroku: %s" % [
+			w.czujnosc, "TAK" if bool(w.get("_widzi")) else "nie",
+			"TAK" if bool(w.get("_los")) else "nie"])
+		var zasieg := 0.0
+		if w.gracz != null:
+			zasieg = float(w.call("_zasieg_wzroku"))
+		t.append("  dystans %.1f m | zasięg wzroku %.1f m | zagrożenie %.2f" % [
+			float(w.get("_dystans")), zasieg, w.zagrozenie()])
+		t.append("  siatka nawigacji: %s | oślepienie %.1f / %.1f s" % [
+			"OK" if bool(w.get("_nav_ok")) else "BRAK (idzie na wprost)",
+			float(w.get("_oslep")), w.czas_do_oglusz])
+	return "\n".join(t)
+
+
+func _odswiez_wrog() -> void:
+	if _lbl_wrog != null:
+		_lbl_wrog.text = _tekst_wrog()
+
+
 # ---------- Akcje: świat / render ----------
 
 func _ustaw_pauze(w: bool) -> void:
@@ -522,6 +685,11 @@ func _process(delta: float) -> void:
 	if _god and g != null and not g.is_dead() and g.health < g.max_health:
 		g.heal(g.max_health)
 
+	if _nieskonczona:
+		var l := _latarka()
+		if l != null:
+			l.battery = l.max_battery
+
 	if _noclip and g != null and not g.is_dead() and not _otwarte and not get_tree().paused:
 		var ruch := Input.get_vector("left", "right", "forward", "back")
 		var kier := g.camera.global_transform.basis * Vector3(ruch.x, 0.0, ruch.y)
@@ -540,6 +708,8 @@ func _process(delta: float) -> void:
 			_odswiez_hud()
 		if _otwarte:
 			_odswiez_ekw()
+			_odswiez_san()
+			_odswiez_wrog()
 
 
 func _odswiez_hud() -> void:
@@ -574,6 +744,19 @@ func _odswiez_hud() -> void:
 		if cel is Node:
 			t.append("cel: %s" % (cel as Node).name)
 
+	var p := _poczytalnosc()
+	if p != null:
+		t.append("poczytalność %.0f%% (%+.2f/s) | %s" % [
+			p.procent(), p.zmiana_na_s, "w świetle" if bool(p.get("_w_swietle")) else "w ciemności"])
+	for w in _wrogowie():
+		var stan := int(w.get("_stan"))
+		if stan == Lowca.Stan.USPIONY:
+			t.append("wróg %s: śpi" % w.name)
+		else:
+			t.append("wróg %s: %s | czujność %.2f | widzi %s | %.1f m" % [
+				w.name, Lowca.Stan.keys()[stan], w.czujnosc,
+				"TAK" if bool(w.get("_widzi")) else "nie", float(w.get("_dystans"))])
+
 	var flagi := PackedStringArray()
 	if _god:
 		flagi.append("GOD")
@@ -581,6 +764,10 @@ func _odswiez_hud() -> void:
 		flagi.append("NOCLIP")
 	if _nieskonczona:
 		flagi.append("INF BAT")
+	if p != null and not p.wlaczona:
+		flagi.append("SAN STOP")
+	if p != null and not p.skutki_wlaczone:
+		flagi.append("SAN BEZ SKUTKÓW")
 	if Engine.time_scale != 1.0:
 		flagi.append("czas x%.2f" % Engine.time_scale)
 	if not flagi.is_empty():
@@ -657,7 +844,7 @@ func _zbuduj() -> void:
 	_panel = PanelContainer.new()
 	_panel.set_anchors_preset(Control.PRESET_LEFT_WIDE)
 	_panel.offset_left = 12.0
-	_panel.offset_right = 560.0
+	_panel.offset_right = 600.0
 	_panel.offset_top = 12.0
 	_panel.offset_bottom = -12.0
 	_panel.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -682,6 +869,8 @@ func _zbuduj() -> void:
 	_karta_latarka()
 	_karta_ekwipunek()
 	_karta_strach()
+	_karta_poczytalnosc()
+	_karta_wrog()
 	_karta_swiat()
 	_karta_render()
 
@@ -710,6 +899,14 @@ func _opis(box: Control, tekst: String) -> Label:
 	l.text = tekst
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.add_theme_color_override("font_color", Color(0.52, 0.47, 0.43))
+	box.add_child(l)
+	return l
+
+
+func _podglad(box: Control) -> Label:
+	var l := Label.new()
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_color_override("font_color", COL_HUD)
 	box.add_child(l)
 	return l
 
@@ -746,6 +943,17 @@ func _check_prop(box: Control, tekst: String, cel: Callable, prop: String, odwro
 			var o = cel.call()
 			if o != null:
 				o.set(prop, w != odwroc))
+
+
+# Przełącznik pola bool na WSZYSTKICH wrogach (stan pokazuje pierwszego)
+func _check_wrog(box: Control, tekst: String, prop: String) -> void:
+	_check(box, tekst,
+		func() -> bool:
+			var w := _wrog()
+			return w != null and bool(w.get(prop)),
+		func(v: bool) -> void:
+			for w in _wrogowie():
+				w.set(prop, v))
 
 
 func _suwak(box: Control, tekst: String, mn: float, mx: float, krok: float,
@@ -787,6 +995,19 @@ func _suwak_prop(box: Control, tekst: String, mn: float, mx: float, krok: float,
 		format)
 
 
+# Suwak pola liczbowego na WSZYSTKICH wrogach (wartość pokazuje pierwszego)
+func _suwak_wrog(box: Control, tekst: String, mn: float, mx: float, krok: float,
+		prop: String, format: String = "%.1f") -> void:
+	_suwak(box, tekst, mn, mx, krok,
+		func() -> float:
+			var w := _wrog()
+			return float(w.get(prop)) if w != null else mn,
+		func(v: float) -> void:
+			for w in _wrogowie():
+				w.set(prop, v),
+		format)
+
+
 func _synchronizuj() -> void:
 	for e in _checki:
 		(e["c"] as CheckBox).set_pressed_no_signal(bool(e["g"].call()))
@@ -818,7 +1039,7 @@ func _karta_gracz() -> void:
 	_check_prop(b, "Kroki", _g, "debug_footsteps")
 	_check_prop(b, "Audio sprintu", _g, "debug_sprint_audio")
 	_check_prop(b, "Animacje", _g, "debug_animations")
-	_opis(b, "Skróty z innych skryptów: F2 model-cień, F3 -10 HP, F4 +10 HP, F5 oczy, F6 stwór.")
+	_opis(b, "Skróty z innych skryptów: F2 model-cień, F3 -10 HP, F4 +10 HP, F5 oczy, F6 stwór, F7 / F8 poczytalność, F9 pościg wroga.")
 
 
 func _karta_latarka() -> void:
@@ -837,7 +1058,7 @@ func _karta_latarka() -> void:
 				l.battery = l.max_battery * v / 100.0,
 		"%.0f")
 	_suwak_prop(b, "Moc światła", 0.0, 10.0, 0.1, _latarka, "base_energy")
-	_suwak_prop(b, "Zużycie / s", 0.0, 10.0, 0.1, _latarka, "drain_per_second")
+	_suwak_prop(b, "Zużycie / s (z mnożnikiem poczytalności)", 0.0, 10.0, 0.1, _latarka, "drain_per_second")
 	_naglowek(b, "LOGI LATARKI (w konsoli)")
 	_check_prop(b, "Animacje", _latarka, "debug_animations")
 	_check_prop(b, "Wejście (F)", _latarka, "debug_input")
@@ -873,6 +1094,71 @@ func _karta_strach() -> void:
 	_lista_js = VBoxContainer.new()
 	_lista_js.add_theme_constant_override("separation", 4)
 	b.add_child(_lista_js)
+
+
+func _karta_poczytalnosc() -> void:
+	var b := _karta("Poczytalność")
+	_naglowek(b, "STAN (na żywo)")
+	_lbl_san = _podglad(b)
+	_naglowek(b, "USTAWIANIE")
+	_przyciski(b, [["-10", _san_zmien.bind(-10.0)], ["+10", _san_zmien.bind(10.0)]])
+	_przyciski(b, [["Ustaw 0%", _san_ustaw.bind(0.0)], ["Ustaw 50%", _san_ustaw.bind(50.0)],
+		["Ustaw 100%", _san_ustaw.bind(100.0)]])
+	_przyciski(b, [["Szok (-8 + glitch)", _san_szok]])
+	_suwak(b, "Poczytalność %", 0.0, 100.0, 1.0,
+		func() -> float:
+			var p := _poczytalnosc()
+			return p.procent() if p != null else 100.0,
+		_san_ustaw, "%.0f")
+	_check_prop(b, "Poczytalność działa (odznacz = zamrożona)", _poczytalnosc, "wlaczona")
+	_check_prop(b, "Skutki (oczy, stwór, lampy, glitch, szepty, obraz)", _poczytalnosc, "skutki_wlaczone")
+	_naglowek(b, "TEMPO ZMIAN (na sekundę)")
+	_suwak_prop(b, "Spadek w ciemności", 0.0, 3.0, 0.05, _poczytalnosc, "spadek_w_ciemnosci", "%.2f")
+	_suwak_prop(b, "Spadek przy oczach", 0.0, 3.0, 0.05, _poczytalnosc, "spadek_przy_oczach", "%.2f")
+	_suwak_prop(b, "Spadek przy wrogu", 0.0, 15.0, 0.1, _poczytalnosc, "spadek_przy_wrogu")
+	_suwak_prop(b, "Regeneracja w świetle", 0.0, 5.0, 0.05, _poczytalnosc, "regeneracja_w_swietle", "%.2f")
+	_suwak_prop(b, "Obrażenia przy 0% (HP/s)", 0.0, 10.0, 0.5, _poczytalnosc, "obrazenia_przy_zerze")
+	_naglowek(b, "SIŁA SKUTKÓW (przy obłędzie)")
+	_suwak_prop(b, "Przerwa oczu (ułamek)", 0.05, 1.0, 0.05, _poczytalnosc, "oczy_mnoznik_przerwy", "%.2f")
+	_suwak_prop(b, "Szansa stwora (x)", 1.0, 20.0, 0.5, _poczytalnosc, "stwor_mnoznik_szansy")
+	_suwak_prop(b, "Przerwa lamp (ułamek)", 0.05, 1.0, 0.05, _poczytalnosc, "lampy_mnoznik_przerwy", "%.2f")
+	_suwak_prop(b, "Glitche na minutę (max)", 0.0, 20.0, 0.5, _poczytalnosc, "glitche_na_minute_max")
+	_suwak_prop(b, "Zużycie baterii (max x)", 1.0, 5.0, 0.1, _poczytalnosc, "latarka_zuzycie_max")
+	_opis(b, "Skróty: F7 = -10, F8 = +10. Zmiana pól oczu / stwora / lamp z poziomu menu staje się nową bazą dla skalowania.")
+
+
+func _karta_wrog() -> void:
+	var b := _karta("Wróg")
+	_naglowek(b, "STAN (na żywo)")
+	_lbl_wrog = _podglad(b)
+	_naglowek(b, "AKCJE")
+	_przyciski(b, [["Obudź", _w_obudz], ["Uśpij", _w_uspij]])
+	_przyciski(b, [["Wymuś pościg (F9)", _w_poscig], ["Ogłusz", _w_oglusz]])
+	_przyciski(b, [["Wróg 8 m za plecy", _w_do_mnie], ["Ja 3 m przed wroga", _ja_do_wroga]])
+	_check_wrog(b, "Wróg aktywny (odznacz = stoi w miejscu)", "aktywny")
+	_check_wrog(b, "Ogłuszanie latarką", "oslepianie_latarka")
+	_check_wrog(b, "Teleport, gdy gracz uciekł daleko", "teleport_gdy_daleko")
+	_check_wrog(b, "Log zmian stanów (w konsoli)", "debug_stan")
+	_naglowek(b, "PRĘDKOŚCI (m/s)")
+	_suwak_wrog(b, "Patrol", 0.0, 6.0, 0.1, "predkosc_patrolu")
+	_suwak_wrog(b, "Śledzenie", 0.0, 8.0, 0.1, "predkosc_sledzenia")
+	_suwak_wrog(b, "Pościg", 0.0, 10.0, 0.1, "predkosc_poscigu")
+	_naglowek(b, "WZROK")
+	_suwak_wrog(b, "Zasięg", 0.0, 40.0, 0.5, "zasieg_wzroku")
+	_suwak_wrog(b, "Zasięg z latarką", 0.0, 60.0, 0.5, "zasieg_z_latarka")
+	_suwak_wrog(b, "Kąt widzenia", 30.0, 360.0, 5.0, "kat_widzenia", "%.0f")
+	_suwak_wrog(b, "Czas wykrycia (s)", 0.05, 3.0, 0.05, "czas_wykrycia", "%.2f")
+	_naglowek(b, "SŁUCH (promień w m)")
+	_suwak_wrog(b, "Sprint", 0.0, 40.0, 0.5, "zasieg_sprint")
+	_suwak_wrog(b, "Chód", 0.0, 30.0, 0.5, "zasieg_chod")
+	_suwak_wrog(b, "Kucanie", 0.0, 15.0, 0.5, "zasieg_kucanie")
+	_naglowek(b, "POŚCIG I ATAK")
+	_suwak_wrog(b, "Czas zgubienia (s)", 1.0, 30.0, 0.5, "czas_zgubienia")
+	_suwak_wrog(b, "Zasięg ataku (m)", 0.5, 4.0, 0.1, "zasieg_ataku")
+	_suwak_wrog(b, "Obrażenia", 0.0, 100.0, 1.0, "obrazenia", "%.0f")
+	_suwak_wrog(b, "Odpoczynek po ataku (s)", 0.0, 10.0, 0.1, "odpoczynek_po_ataku")
+	_suwak_wrog(b, "Czas do ogłuszenia (s)", 0.2, 5.0, 0.1, "czas_do_oglusz")
+	_opis(b, "Suwaki i przełączniki działają na wszystkich wrogach w scenie (grupa 'wrog'), wartość pokazuje pierwszego.")
 
 
 func _karta_swiat() -> void:

@@ -53,7 +53,8 @@ func wyrzuc(gracz: Node3D) -> bool:
 		push_warning("Item '%s': brak modelu do wyrzucenia (ustaw 'Scena Swiata' albo najpierw podnieś przedmiot z ziemi)" % nazwa)
 		return false
 
-	var punkt := _znajdz_miejsce(gracz)
+	var bryly := _znajdz_bryly(instancja)
+	var punkt := _znajdz_miejsce(gracz, not bryly.is_empty())
 	gracz.get_tree().current_scene.add_child(instancja)
 	instancja.global_rotation.y = gracz.global_rotation.y
 	instancja.global_position = punkt
@@ -62,9 +63,34 @@ func wyrzuc(gracz: Node3D) -> bool:
 	if not _ustaw_przedmiot(instancja, bateria, instancja):
 		push_warning("Item '%s': w modelu nie znaleziono przedmiot.gd, nie da się go podnieść" % nazwa)
 
+	_nadaj_ped(gracz, bryly)
+
 	if jest_latarka and gracz.has_method("schowaj_latarke"):
 		gracz.call("schowaj_latarke")
 	return true
+
+
+func _znajdz_bryly(korzen: Node) -> Array[RigidBody3D]:
+	var wynik: Array[RigidBody3D] = []
+	if korzen is RigidBody3D:
+		wynik.append(korzen as RigidBody3D)
+	for w in korzen.find_children("*", "RigidBody3D", true, false):
+		wynik.append(w as RigidBody3D)
+	return wynik
+
+
+# Lekki rzut do przodu + prędkość gracza + losowy obrót
+func _nadaj_ped(gracz: Node3D, bryly: Array[RigidBody3D]) -> void:
+	if bryly.is_empty():
+		return
+	var przod: Vector3 = -gracz.global_transform.basis.z
+	przod.y = 0.0
+	przod = przod.normalized()
+	var v_gracza := (gracz as CharacterBody3D).velocity if gracz is CharacterBody3D else Vector3.ZERO
+	for b in bryly:
+		b.sleeping = false
+		b.linear_velocity = przod * 2.0 + Vector3.UP * 1.0 + v_gracza
+		b.angular_velocity = Vector3(randf_range(-3.0, 3.0), randf_range(-3.0, 3.0), randf_range(-3.0, 3.0))
 
 
 func _ustaw_przedmiot(wezel: Node, bateria: float, korzen: Node) -> bool:
@@ -77,7 +103,8 @@ func _ustaw_przedmiot(wezel: Node, bateria: float, korzen: Node) -> bool:
 	return false
 
 
-func _znajdz_miejsce(gracz: Node3D) -> Vector3:
+# w_powietrzu = true: punkt na wysokości ~klatki piersiowej, przedmiot spada sam
+func _znajdz_miejsce(gracz: Node3D, w_powietrzu: bool = false) -> Vector3:
 	var swiat := gracz.get_world_3d().direct_space_state
 	var kamera := gracz.get_viewport().get_camera_3d()
 	var glowa: Vector3 = kamera.global_position if kamera != null else gracz.global_position + Vector3.UP * 1.5
@@ -98,6 +125,8 @@ func _znajdz_miejsce(gracz: Node3D) -> Vector3:
 		dystans = maxf(glowa.distance_to(sciana["position"]) - MARGINES_SCIANY, 0.2)
 
 	var punkt := glowa + przod * dystans
+	if w_powietrzu:
+		return punkt + Vector3.DOWN * 0.4
 
 	var q_podloga := PhysicsRayQueryParameters3D.create(punkt, punkt + Vector3.DOWN * 4.0)
 	q_podloga.exclude = wyklucz

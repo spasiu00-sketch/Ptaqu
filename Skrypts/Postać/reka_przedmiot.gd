@@ -6,6 +6,7 @@ extends Node3D
 ##   Na pasku: PPM = wyczyść slot, przeciągnięcie na inny slot = zamiana miejscami.
 ## - Klawisze 1-9 / kółko myszy = wyjmij / schowaj przedmiot z danego slotu paska.
 ## - G = wyrzuć na ziemię to, co masz w ręce (przedmiot z paska albo latarkę).
+## - Pasek chowa się na czas oglądania przedmiotu (podgląd 3D).
 ## Przedmiot da się przypisać tylko, jeśli ma model w ręku (węzeł z przedmiot_wrece.gd).
 
 signal zmieniono_przedmiot(indeks: int)
@@ -167,6 +168,17 @@ func _moze_sterowac() -> bool:
 	if gracz.get("kontrola_zablokowana"):
 		return false
 	return true
+
+
+# Czy właśnie oglądasz przedmiot w podglądzie 3D (okno z inventory_ui.gd)
+func _podglad_otwarty() -> bool:
+	if gracz == null:
+		return false
+	var ui = gracz.get("inventory_ui")
+	if ui == null:
+		return false
+	var podglad = ui.get("_podglad")
+	return podglad != null and bool(podglad.get("otwarty"))
 
 
 # Który slot paska odpowiada aktualnie trzymanemu przedmiotowi (-1 = żaden)
@@ -368,10 +380,12 @@ func _process(_delta: float) -> void:
 				pokaz = false
 			elif pasek_tylko_w_ekwipunku and not bool(gracz.call("_inventory_open")):
 				pokaz = false
+		# na czas oglądania przedmiotu pasek znika, żeby nie zasłaniał legendy
+		if _podglad_otwarty():
+			pokaz = false
 		if _hud.visible != pokaz:
 			_hud.visible = pokaz
-			
-			
+
 	_tryb_myszy_poprzedni = Input.mouse_mode
 
 

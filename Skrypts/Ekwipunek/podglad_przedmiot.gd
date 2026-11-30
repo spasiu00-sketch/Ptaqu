@@ -3,6 +3,7 @@ extends CanvasLayer
 # Podgląd 3D przedmiotu z ekwipunku: model na środku ekranu, obracany myszką w dowolną stronę.
 # Model bierze z Item.scena_swiata, a jeśli puste, z kopii Item.szablon (zapamiętanej przy podniesieniu).
 # Używa własnego świata 3D (SubViewport), więc nie miesza się ze sceną gry.
+# Fizyka w tym świecie jest wyłączona, a ciała RigidBody3D zamrożone, żeby model nie spadał.
 #
 # LPM (przeciągnij) = obracanie, kółko = zoom, R = reset widoku, PPM / Esc / Tab = zamknij
 
@@ -87,6 +88,9 @@ func _zbuduj() -> void:
 	swiat.environment = env
 	_vp.world_3d = swiat
 	_kontener.add_child(_vp)
+
+	# w podglądzie nic nie ma prawa się poruszać pod wpływem fizyki
+	PhysicsServer3D.space_set_active(swiat.space, false)
 
 	_kamera = Camera3D.new()
 	_kamera.fov = 35.0
@@ -226,6 +230,7 @@ func _zrob_model(item: Item) -> Node3D:
 	if zrodlo == null:
 		return null
 	_oczysc(zrodlo)
+	_zamroz(zrodlo)
 	zrodlo.transform = Transform3D.IDENTITY
 	return zrodlo
 
@@ -240,6 +245,24 @@ func _oczysc(wezel: Node) -> void:
 		else:
 			_oczysc(dziecko)
 	wezel.set_script(null)
+
+
+# Ciała fizyczne (np. RigidBody3D jako korzeń przedmiotu) nie mogą spadać ani ruszać się same,
+# bo fizyka nadpisywałaby pozycję ustawioną przez _wysrodkuj() i model uciekałby z ekranu.
+func _zamroz(wezel: Node) -> void:
+	if wezel is RigidBody3D:
+		var r := wezel as RigidBody3D
+		r.gravity_scale = 0.0
+		r.linear_velocity = Vector3.ZERO
+		r.angular_velocity = Vector3.ZERO
+		r.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
+		r.freeze = true
+	if wezel is CollisionObject3D:
+		var c := wezel as CollisionObject3D
+		c.collision_layer = 0
+		c.collision_mask = 0
+	for dziecko in wezel.get_children():
+		_zamroz(dziecko)
 
 
 # Skaluje model do ROZMIAR_MODELU i ustawia jego środek w punkcie obrotu.

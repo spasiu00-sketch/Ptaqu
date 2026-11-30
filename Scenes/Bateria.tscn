@@ -10,7 +10,7 @@ size = Vector3(0.16845703, 0.13320541, 0.1360035)
 [node name="Bateria" type="Node3D" unique_id=233667880]
 transform = Transform3D(0.08, 0, 0, 0, 0.08, 0, 0, 0, 0.08, 0, 0, 0)
 
-[node name="StaticBody3D" type="StaticBody3D" parent="." unique_id=130125789]
+[node name="StaticBody3D" type="RigidBody3D" parent="." unique_id=1953293632]
 script = ExtResource("1_n4fnb")
 daje_latarke = false
 item = ExtResource("2_oxrd0")
