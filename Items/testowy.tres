@@ -1,0 +1,7 @@
+[gd_resource type="Resource" script_class="Item" format=3 uid="uid://b5pxsdusyuhbm"]
+
+[ext_resource type="Script" uid="uid://dqgq76eyosogs" path="res://Skrypts/Ekwipunek/item.gd" id="1_y5vfp"]
+
+[resource]
+script = ExtResource("1_y5vfp")
+metadata/_custom_type_script = "uid://dqgq76eyosogs"

@@ -1,0 +1,8 @@
+[gd_scene format=3 uid="uid://bjhqogp2u47ju"]
+
+[ext_resource type="PackedScene" uid="uid://cphpcnqfl0ngo" path="res://Models/Villain/ptaqu_villain.glb" id="1_oxiam"]
+
+[node name="ptaqu_villain" unique_id=925828149 instance=ExtResource("1_oxiam")]
+
+[node name="pigeon_Cube_006" parent="." index="0" unique_id=1719280060]
+transform = Transform3D(0.50000197, 0, 0, 0, 0, -0.50000197, 0, 0.50000197, 0, 0, 0, 0)
