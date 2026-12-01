@@ -5,6 +5,7 @@ extends CanvasLayer
 # Menu blokuje sterowanie graczem (kontrola_zablokowana) i pokazuje kursor.
 # Skróty z innych skryptów nadal działają: F2 model-cień, F3 -10 HP, F4 +10 HP, F5 oczy, F6 stwór,
 # F7 -10 poczytalności, F8 +10 poczytalności, F9 pościg wroga.
+# Karta "Trasa": podgląd trasy patrolu wroga (węzeł DebugTrasy tworzy się sam).
 
 @export var klawisz: Key = KEY_F1
 @export var tylko_w_debug_buildzie: bool = true   # false = menu także w wersji wydanej
@@ -43,6 +44,7 @@ var _zapis_ok: bool = false
 var _stwor_cache: CzarnyStwor
 var _glitch_cache: GlitchKamery
 var _san_cache: Poczytalnosc
+var _trasa_cache: DebugTrasy
 var _item_bat: Item
 var _item_test: Item
 
@@ -53,6 +55,7 @@ var _hud: Label
 var _lbl_ekw: Label
 var _lbl_san: Label
 var _lbl_wrog: Label
+var _lbl_trasa: Label
 var _lista_js: VBoxContainer
 var _opt_render: OptionButton
 var _checki: Array[Dictionary] = []
@@ -108,6 +111,7 @@ func _otworz() -> void:
 	_odswiez_ekw()
 	_odswiez_san()
 	_odswiez_wrog()
+	_odswiez_trasa()
 
 
 func _zamknij() -> void:
@@ -183,6 +187,23 @@ func _glitch_kamery() -> GlitchKamery:
 	if not l.is_empty():
 		_glitch_cache = l[0] as GlitchKamery
 	return _glitch_cache
+
+
+# Węzeł podglądu trasy: istniejący w scenie albo nowy (tworzony przy pierwszym użyciu)
+func _trasa_dbg() -> DebugTrasy:
+	if is_instance_valid(_trasa_cache):
+		return _trasa_cache
+	_trasa_cache = null
+	var l: Array = []
+	_szukaj(get_tree().root, func(n: Node) -> bool: return n is DebugTrasy, l, true)
+	if not l.is_empty():
+		_trasa_cache = l[0] as DebugTrasy
+	elif get_tree().current_scene != null:
+		_trasa_cache = DebugTrasy.new()
+		_trasa_cache.name = "DebugTrasy"
+		get_tree().current_scene.add_child(_trasa_cache)
+		_log("utworzono DebugTrasy")
+	return _trasa_cache
 
 
 func _poczytalnosc() -> Poczytalnosc:
@@ -647,6 +668,33 @@ func _odswiez_wrog() -> void:
 		_lbl_wrog.text = _tekst_wrog()
 
 
+# ---------- Akcje: trasa ----------
+
+func _trasa_wlaczona() -> bool:
+	return is_instance_valid(_trasa_cache) and _trasa_cache.wlaczony
+
+
+func _ustaw_trasa(w: bool) -> void:
+	var d := _trasa_dbg()
+	if d == null:
+		return
+	d.wlaczony = w
+	_log("podgląd trasy: %s" % w)
+	_odswiez_trasa()
+
+
+func _tekst_trasa() -> String:
+	if not _trasa_wlaczona():
+		return "(podgląd wyłączony: zaznacz „Podgląd trasy”)"
+	var t := _trasa_cache.info_tekst
+	return t if t != "" else "(czekam na dane...)"
+
+
+func _odswiez_trasa() -> void:
+	if _lbl_trasa != null:
+		_lbl_trasa.text = _tekst_trasa()
+
+
 # ---------- Akcje: świat / render ----------
 
 func _ustaw_pauze(w: bool) -> void:
@@ -710,6 +758,7 @@ func _process(delta: float) -> void:
 			_odswiez_ekw()
 			_odswiez_san()
 			_odswiez_wrog()
+			_odswiez_trasa()
 
 
 func _odswiez_hud() -> void:
@@ -756,6 +805,10 @@ func _odswiez_hud() -> void:
 			t.append("wróg %s: %s | czujność %.2f | widzi %s | %.1f m" % [
 				w.name, Lowca.Stan.keys()[stan], w.czujnosc,
 				"TAK" if bool(w.get("_widzi")) else "nie", float(w.get("_dystans"))])
+
+	if _trasa_wlaczona() and _trasa_cache.info_tekst != "":
+		t.append("— trasa —")
+		t.append(_trasa_cache.info_tekst)
 
 	var flagi := PackedStringArray()
 	if _god:
@@ -871,6 +924,7 @@ func _zbuduj() -> void:
 	_karta_strach()
 	_karta_poczytalnosc()
 	_karta_wrog()
+	_karta_trasa()
 	_karta_swiat()
 	_karta_render()
 
@@ -1159,6 +1213,26 @@ func _karta_wrog() -> void:
 	_suwak_wrog(b, "Odpoczynek po ataku (s)", 0.0, 10.0, 0.1, "odpoczynek_po_ataku")
 	_suwak_wrog(b, "Czas do ogłuszenia (s)", 0.2, 5.0, 0.1, "czas_do_oglusz")
 	_opis(b, "Suwaki i przełączniki działają na wszystkich wrogach w scenie (grupa 'wrog'), wartość pokazuje pierwszego.")
+
+
+func _karta_trasa() -> void:
+	var b := _karta("Trasa")
+	_naglowek(b, "PODGLĄD")
+	_check(b, "Podgląd trasy (linie 3D + diagnoza)", _trasa_wlaczona, _ustaw_trasa)
+	_check(b, "HUD z parametrami (diagnoza także w prawym górnym rogu)",
+		func() -> bool: return _hud.visible,
+		func(w: bool) -> void: _hud.visible = w)
+	_suwak_prop(b, "Punkt poza siatką od (m)", 0.2, 5.0, 0.1, _trasa_dbg, "prog_od_siatki")
+	_suwak_prop(b, "Log do konsoli co (s, 0 = wcale)", 0.0, 10.0, 0.5, _trasa_dbg, "log_co")
+	_naglowek(b, "AKCJE")
+	_przyciski(b, [["Obudź wroga", _w_obudz], ["Uśpij wroga", _w_uspij]])
+	_przyciski(b, [["Wróg 8 m za plecy", _w_do_mnie], ["Ja 3 m przed wroga", _ja_do_wroga]])
+	_check_wrog(b, "Wróg aktywny (odznacz = stoi w miejscu)", "aktywny")
+	_check_wrog(b, "Log zmian stanów (w konsoli)", "debug_stan")
+	_naglowek(b, "DIAGNOZA (na żywo)")
+	_lbl_trasa = _podglad(b)
+	_naglowek(b, "KOLORY")
+	_opis(b, "zielony krzyżyk = punkt na siatce, czerwony = punkt poza siatką, szara linia = kolejność trasy, żółta = ścieżka nawigacji do celu, cyjan = prosta do celu, magenta = gdzie wróg PATRZY, biała = gdzie FAKTYCZNIE IDZIE. Magenta i biała przeciwne = ustaw 'Model Obrot Y' = 180 w Lowca.")
 
 
 func _karta_swiat() -> void:

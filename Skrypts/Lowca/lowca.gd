@@ -10,7 +10,8 @@ extends CharacterBody3D
 #     Skrypt sam ustawia warstwę kolizji wroga na 2 (żeby nie odpalał triggerów jumpscare.gd).
 #  2. W poziomie: NavigationRegion3D z wypieczoną siatką (drzwi wyłącz z wypiekania, inaczej zablokują ścieżkę).
 #     Bez siatki wróg idzie "na wprost" i ślizga się po ścianach.
-#  3. Punkty patrolu: Marker3D w grupie "punkt_patrolu" albo przypisz je w polu 'Punkty Patrolu'.
+#  3. Patrol: najlepiej TrasaPatrolu (trasa_patrolu.gd) z Marker3D-dziećmi, przypisana w polu 'Trasa'.
+#     Bez trasy: Marker3D w grupie "punkt_patrolu" albo pole 'Punkty Patrolu' (wtedy wybór losowy).
 #  4. Ustaw wroga daleko od startu gracza; budzi się po 'Opoznienie Startu' sekundach.
 #  5. W scenie gracza dodaj Node "HalasGracza" (halas_gracza.gd), żeby wróg słyszał lądowanie.
 #
@@ -25,11 +26,12 @@ const AudioLoop := preload("res://Skrypts/MENU/audio_loop.gd")
 @export_group("Ogólne")
 @export var aktywny: bool = true
 @export var opoznienie_startu: float = 25.0
+@export var trasa: TrasaPatrolu                          # trasa patrolu (puste = patrol losowy po punktach)
 @export var punkty_patrolu: Array[Node3D] = []
 @export var model: Node3D                               # puste = pierwszy Node3D-dziecko (nie kolizja)
 @export var model_obrot_y: float = 0.0                  # 180, jeśli model patrzy tyłem do kierunku ruchu
 @export_flags_3d_physics var maska_swiata: int = 1
-@export_range(0.0, 1.0, 0.05) var sklonnosc_do_gracza: float = 0.3   # szansa, że patrol wybierze punkt najbliżej gracza
+@export_range(0.0, 1.0, 0.05) var sklonnosc_do_gracza: float = 0.3   # szansa, że patrol (bez trasy) wybierze punkt najbliżej gracza
 
 @export_group("Ruch")
 @export var predkosc_patrolu: float = 1.6
@@ -132,6 +134,13 @@ var _oslep: float = 0.0
 var _odp_oslep: float = 0.0
 var _czas_daleko: float = 0.0
 var _dyst_kroku: float = 0.0
+
+# trasa patrolu
+var _idx_trasy: int = -1          # -1 = jeszcze nie wybrano (pierwszy cel = najbliższy punkt)
+var _kier_trasy: int = 1
+var _yaw_postoju: float = 0.0     # kierunek, w jakim wróg doszedł do punktu
+var _kat_postoju: float = 0.0     # zakres rozglądania na tym punkcie (stopnie)
+var _t_rozgl: float = 0.0
 
 var _chce_isc: bool = false          # w tej klatce wróg próbuje dojść do celu
 var _poz_postepu: Vector3 = Vector3.ZERO
@@ -385,6 +394,7 @@ func _ustaw_stan(s: Stan) -> void:
 		_cel_szukania = _ostatnia_poz
 	elif s == Stan.PATROL:
 		_ma_cel_patrolu = false
+		_idx_trasy = -1   # po pościgu / szukaniu wraca do najbliższego punktu trasy
 	if debug_stan:
 		print("[lowca] stan: ", Stan.keys()[s])
 
@@ -404,7 +414,7 @@ func _stan_patrol(delta: float) -> void:
 	if _czeka > 0.0:
 		_czeka -= delta
 		_stop(delta)
-		_rozgladaj(delta)
+		_rozgladaj_na_punkcie(delta)
 		return
 	if not _ma_cel_patrolu:
 		_cel_patrolu = _wybierz_cel_patrolu()
@@ -412,8 +422,26 @@ func _stan_patrol(delta: float) -> void:
 		_czas_celu = 0.0
 	_czas_celu += delta
 	if _idz_do(_cel_patrolu, predkosc_patrolu, delta) or _czas_celu > 25.0:
-		_czeka = randf_range(2.0, 5.0)
+		_zacznij_postoj()
 		_ma_cel_patrolu = false
+
+
+# Postój na punkcie: czas i zakres rozglądania z trasy (albo losowo, gdy trasy brak)
+func _zacznij_postoj() -> void:
+	_yaw_postoju = rotation.y
+	_t_rozgl = 0.0
+	if _trasa_ok() and _idx_trasy >= 0:
+		_czeka = trasa.czas_postoju(_idx_trasy)
+		_kat_postoju = trasa.kat_postoju(_idx_trasy)
+	else:
+		_czeka = randf_range(2.0, 5.0)
+		_kat_postoju = 70.0
+
+
+# Kołysanie wokół kierunku dojścia: stożek widzenia sam "skanuje" otoczenie
+func _rozgladaj_na_punkcie(delta: float) -> void:
+	_t_rozgl += delta
+	rotation.y = _yaw_postoju + sin(_t_rozgl * 1.1) * deg_to_rad(_kat_postoju)
 
 
 func _stan_sledzenie(delta: float) -> void:
@@ -445,7 +473,8 @@ func _stan_szukanie(delta: float) -> void:
 		_rozgladaj(delta)
 	elif _idz_do(_cel_szukania, predkosc_sledzenia, delta):
 		_czeka = randf_range(1.0, 2.2)
-		_cel_szukania = _ostatnia_poz + Vector3(randf_range(-5.0, 5.0), 0.0, randf_range(-5.0, 5.0))
+		_cel_szukania = _punkt_na_siatce(
+				_ostatnia_poz + Vector3(randf_range(-5.0, 5.0), 0.0, randf_range(-5.0, 5.0)))
 	if _t_stanu >= czas_szukania + 4.0:
 		_ustaw_stan(Stan.PATROL)
 
@@ -623,6 +652,13 @@ func _przelicz_nav() -> void:
 			and not NavigationServer3D.map_get_regions(mapa).is_empty()
 
 
+# Przyciąga punkt do siatki nawigacji (losowy punkt obok celu może leżeć w ścianie)
+func _punkt_na_siatce(p: Vector3) -> Vector3:
+	if not _nav_ok:
+		return p
+	return NavigationServer3D.map_get_closest_point(_agent.get_navigation_map(), p)
+
+
 # Zwraca true, gdy dotarł (albo ścieżka się skończyła)
 func _idz_do(cel: Vector3, predkosc: float, delta: float) -> bool:
 	var plasko := Vector2(cel.x - global_position.x, cel.z - global_position.z).length()
@@ -688,8 +724,18 @@ func _dystans_plaski() -> float:
 			gracz.global_position.z - global_position.z).length()
 
 
+# ---------- Trasa i punkty patrolu ----------
+
+func _trasa_ok() -> bool:
+	return trasa != null and is_instance_valid(trasa) and trasa.ile() > 0
+
+
 func _punkty() -> Array:
 	var wynik: Array = []
+	if _trasa_ok():
+		for p in trasa.punkty():
+			wynik.append(p)
+		return wynik
 	for p in punkty_patrolu:
 		if p != null:
 			wynik.append(p)
@@ -699,15 +745,27 @@ func _punkty() -> Array:
 
 
 func _wybierz_cel_patrolu() -> Vector3:
+	if _trasa_ok():
+		if _idx_trasy < 0:
+			_idx_trasy = trasa.najblizszy(global_position)
+			_kier_trasy = 1
+		else:
+			var n := trasa.nastepny(_idx_trasy, _kier_trasy)
+			_idx_trasy = n.x
+			_kier_trasy = n.y
+		if debug_stan:
+			print("[lowca] cel trasy: punkt ", _idx_trasy)
+		return trasa.poz(_idx_trasy)
+
 	var pts := _punkty()
 	if not pts.is_empty():
 		if randf() < sklonnosc_do_gracza:
 			var najblizszy: Node3D = pts[0]
 			for p in pts:
-				var n := p as Node3D
-				if n.global_position.distance_to(gracz.global_position) \
+				var n2 := p as Node3D
+				if n2.global_position.distance_to(gracz.global_position) \
 						< najblizszy.global_position.distance_to(gracz.global_position):
-					najblizszy = n
+					najblizszy = n2
 			return najblizszy.global_position
 		var daleko := pts.filter(func(p: Node3D) -> bool:
 			return p.global_position.distance_to(global_position) > 4.0)
@@ -858,4 +916,4 @@ func _poczytalnosc() -> Poczytalnosc:
 
 func _strach() -> float:
 	var p := _poczytalnosc()
-	return p.poziom_strachu() if p != null else 0.0
+	return p.poziom_strachu() if p != null else 0.0	

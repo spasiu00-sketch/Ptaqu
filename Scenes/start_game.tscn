@@ -19,6 +19,7 @@
 [ext_resource type="Script" uid="uid://c2pdrxisw4v5h" path="res://Skrypts/MENU/Pauza.gd" id="15_ihq08"]
 [ext_resource type="PackedScene" uid="uid://dexy5pm15hq7k" path="res://mapa_gry.tscn" id="15_u5pcf"]
 [ext_resource type="PackedScene" uid="uid://o7jf7y4cjkcx" path="res://Scenes/villain.tscn" id="19_6g1bp"]
+[ext_resource type="Script" uid="uid://cjq5p4ln5wp8y" path="res://Skrypts/Lowca/trasa_patrol.gd" id="20_6g1bp"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_57qmd"]
 albedo_texture = ExtResource("1_u7jam")
@@ -231,12 +232,37 @@ script = ExtResource("9_u5pcf")
 [node name="Latarka" parent="." unique_id=1327510861 instance=ExtResource("4_redxk")]
 transform = Transform3D(0.08, 0, 0, 0, 0.08, 0, 0, 0, 0.08, 0, 2.513739, 15.023564)
 
-[node name="Villain" parent="." unique_id=911803282 instance=ExtResource("19_6g1bp")]
-transform = Transform3D(-0.99987656, 0.015707314, -8.740027e-08, 0.015703274, 0.99961925, -0.022687333, -0.00035626974, -0.022684535, -0.99974257, 0, 2.095663, 8.645157)
+[node name="Trasa" type="Node3D" parent="." unique_id=109213199]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6403694, 5.974)
+script = ExtResource("20_6g1bp")
 
-[node name="NavigationRegion3D" type="NavigationRegion3D" parent="Villain" unique_id=1797461228]
+[node name="Marker3D" type="Marker3D" parent="Trasa" unique_id=1718678068]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8.8102, 1.0266833, 3.8230138)
+
+[node name="Marker3D2" type="Marker3D" parent="Trasa" unique_id=2105711891]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8.8102, 1.9737887, 36.350754)
+
+[node name="Marker3D3" type="Marker3D" parent="Trasa" unique_id=1272181531]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -22.00676, 1.2311122, 28.345034)
+
+[node name="Marker3D4" type="Marker3D" parent="Trasa" unique_id=1491262487]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -19.530441, 1.0971256, 3.7947044)
+
+[node name="NavigationRegion3D" type="NavigationRegion3D" parent="." unique_id=1797461228]
+transform = Transform3D(-0.9998767, 0.015707316, -8.745863e-08, 0.015703278, 0.99961936, -0.022687336, -0.0003562698, -0.022684537, -0.9997427, -5.725709e-10, 1.924324, 5.7635136)
 navigation_mesh = SubResource("NavigationMesh_bhunq")
+
+[node name="Villain" parent="." unique_id=911803282 instance=ExtResource("19_6g1bp")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.9355581, 4.771039)
+
+[node name="lowca" parent="Villain" index="0" unique_id=1963514785 node_paths=PackedStringArray("trasa", "punkty_patrolu")]
+trasa = NodePath("../../Trasa")
+punkty_patrolu = [NodePath("../../Trasa/Marker3D"), NodePath("../../Trasa/Marker3D2"), NodePath("../../Trasa/Marker3D3"), NodePath("../../Trasa/Marker3D4")]
+
+[node name="CollisionShape3D" parent="Villain/lowca" index="0" unique_id=1032757949]
+transform = Transform3D(-1, 0, 8.742278e-08, 0, 1, 0, -8.742278e-08, 0, -1, 0, 0.58251953, 0)
 
 [editable path="HERO"]
 [editable path="Node3D4"]
 [editable path="Mapa_Gry"]
+[editable path="Villain"]
