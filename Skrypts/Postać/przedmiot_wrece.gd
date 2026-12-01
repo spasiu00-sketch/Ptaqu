@@ -1,11 +1,12 @@
 extends Node3D
 # Dowolny przedmiot trzymany w ręku (aparat, łyżka, klucz...).
-# Wisi na korzeniu modelu, który jest dzieckiem węzła "Reka" (patrz reka_przedmiotow.gd).
+# Wisi na korzeniu modelu, który jest dzieckiem węzła "Reka" (patrz reka_przedmiot.gd).
 # Przedmiot jest dostępny, gdy gracz ma w ekwipunku Item z pola "Item"
 # (albo gdy zaznaczone "Zawsze Dostepny", przydatne do testów).
 #
 # LPM = użycie: dźwięk, animacja, błysk światła (np. flesz aparatu) i sygnał "uzyto".
 # Własne zachowanie dodasz, podpinając się pod sygnał: $Aparat.uzyto.connect(...)
+# Po schowaniu przedmiotu model wraca do pozy spoczynkowej (także po przerwanej animacji).
 
 signal uzyto
 
@@ -23,8 +24,10 @@ signal uzyto
 @export var blysk_czas: float = 0.08
 
 var _sfx: AudioStreamPlayer
-var _zajety: bool = false
 var _wyposazony: bool = false
+var _gotowy_od_ms: int = 0                           # do kiedy trwa przerwa między użyciami
+var _tween_blysku: Tween
+var _poza: Dictionary = {}                           # węzeł Node3D -> Transform3D w spoczynku
 
 
 func _ready() -> void:
@@ -39,8 +42,12 @@ func _ready() -> void:
 	if blysk != null:
 		blysk.visible = false
 
+	# pozę zapisujemy dla dzieci (sam korzeń przesuwa reka_przedmiot.gd)
+	for w in find_children("*", "Node3D", true, false):
+		_poza[w] = (w as Node3D).transform
 
-# ---------- Interfejs dla reka_przedmiotow.gd ----------
+
+# ---------- Interfejs dla reka_przedmiot.gd ----------
 
 func czy_dostepny() -> bool:
 	if zawsze_dostepny:
@@ -59,8 +66,8 @@ func unequip() -> void:
 	_wyposazony = false
 	if anim_player != null:
 		anim_player.stop()
-	if blysk != null:
-		blysk.visible = false
+	_wylacz_blysk()
+	_przywroc_poze()
 
 
 func mozna_schowac() -> bool:
@@ -68,9 +75,12 @@ func mozna_schowac() -> bool:
 
 
 func uzyj_glowny() -> void:
-	if _zajety or not _wyposazony:
+	if not _wyposazony:
 		return
-	_zajety = true
+	var teraz := Time.get_ticks_msec()
+	if teraz < _gotowy_od_ms:
+		return
+	_gotowy_od_ms = teraz + int(maxf(odstep, 0.05) * 1000.0)
 
 	if dzwiek != null:
 		_sfx.stream = dzwiek
@@ -78,18 +88,34 @@ func uzyj_glowny() -> void:
 		_sfx.play()
 	if anim_player != null and animacja != &"" and anim_player.has_animation(animacja):
 		anim_player.stop()
+		_przywroc_poze()   # kolejne użycie startuje z czystej pozy, nie z środka poprzedniej animacji
 		anim_player.play(animacja)
 	if blysk != null:
 		_zablysnij()
 
 	uzyto.emit()
 
-	await get_tree().create_timer(maxf(odstep, 0.05)).timeout
-	_zajety = false
 
+# ---------- Pomocnicze ----------
 
 func _zablysnij() -> void:
 	blysk.visible = true
-	await get_tree().create_timer(maxf(blysk_czas, 0.01)).timeout
-	if is_instance_valid(blysk):
+	if _tween_blysku != null and _tween_blysku.is_valid():
+		_tween_blysku.kill()
+	# tween należy do tego węzła: po jego usunięciu nic się już nie odpali
+	_tween_blysku = create_tween()
+	_tween_blysku.tween_interval(maxf(blysk_czas, 0.01))
+	_tween_blysku.tween_callback(_wylacz_blysk)
+
+
+func _wylacz_blysk() -> void:
+	if _tween_blysku != null and _tween_blysku.is_valid():
+		_tween_blysku.kill()
+	if blysk != null and is_instance_valid(blysk):
 		blysk.visible = false
+
+
+func _przywroc_poze() -> void:
+	for w in _poza:
+		if is_instance_valid(w):
+			(w as Node3D).transform = _poza[w]

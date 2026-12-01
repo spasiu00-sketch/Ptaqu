@@ -11,6 +11,7 @@ extends AnimatableBody3D
 #  - scena w pozycji ZAMKNIĘTEJ (q = 0)
 #  - ZAWIAS: obraca wokół 'Os Lokalna' (domyślnie Y), SZUFLADA: przesuwa wzdłuż 'Os Lokalna'
 #  - 'Kat Otwarcia' / 'Przesuw Otwarcia' ze znakiem minus = otwiera się w drugą stronę
+#  - 'Dwustronne' = otwiera się w obie strony (zakres: od -|Kat Otwarcia| do +|Kat Otwarcia|)
 
 enum Typ { ZAWIAS, SZUFLADA }
 
@@ -18,6 +19,7 @@ enum Typ { ZAWIAS, SZUFLADA }
 @export var os_lokalna: Vector3 = Vector3.UP
 @export var kat_otwarcia: float = 90.0
 @export var przesuw_otwarcia: float = 0.4
+@export var dwustronne: bool = false                 # true = otwiera się w obie strony (znak kąta / przesuwu nie ma znaczenia)
 @export_range(0.0, 1.0, 0.01) var start_otwarcie: float = 0.0
 
 @export_group("Przeciąganie")
@@ -76,6 +78,7 @@ var _chwyt_lok: Vector3 = Vector3.ZERO   # punkt chwytu w układzie obiektu
 var _chwyt_dyst: float = 1.0             # odległość kamera -> punkt chwytu w chwili złapania
 var _byl_otwarty: bool = false
 var _halas_do: int = 0                   # ms, do kiedy kolejny hałas jest zablokowany (jedno trzaśnięcie = jeden hałas)
+var _kolizja: CollisionShape3D           # do ustalenia, po której stronie zawiasu jest skrzydło
 
 var _sfx: AudioStreamPlayer3D
 var _sfx_skrzyp: AudioStreamPlayer3D
@@ -98,8 +101,13 @@ func _ready() -> void:
 		_eps = 0.004
 		_v_stop = 0.015
 		_v_ref = 1.0
-	_lo = minf(0.0, otw)
-	_hi = maxf(0.0, otw)
+
+	if dwustronne:
+		_lo = -absf(otw)
+		_hi = absf(otw)
+	else:
+		_lo = minf(0.0, otw)
+		_hi = maxf(0.0, otw)
 	q = otw * start_otwarcie
 	_byl_otwarty = absf(q) > _eps
 
@@ -119,6 +127,11 @@ func _zrob_sfx() -> AudioStreamPlayer3D:
 	return p
 
 
+# Największe wychylenie w którąkolwiek stronę (do progów zatrzasku i pchnięcia)
+func _zakres() -> float:
+	return maxf(maxf(absf(_lo), absf(_hi)), 0.0001)
+
+
 # E już nic nie robi (metoda zostaje, bo gracz po niej rozpoznaje obiekt i pokazuje napis)
 func interact(_gracz_arg = null) -> void:
 	pass
@@ -126,15 +139,65 @@ func interact(_gracz_arg = null) -> void:
 
 # Pchnięcie z zewnątrz (np. wróg wchodzący w drzwi). Zwraca true, gdy drzwi ruszyły.
 # Szuflad, zablokowanych i już mocno otwartych drzwi nie rusza.
-func popchnij(sila: float = 3.0) -> bool:
+# 'zrodlo' = skąd pchamy (dla drzwi dwustronnych otwierają się w stronę od źródła).
+# Bez podania bierze najbliższego wroga.
+func popchnij(sila: float = 3.0, zrodlo: Vector3 = Vector3.INF) -> bool:
 	if typ != Typ.ZAWIAS or zablokowane or _trzyma or absf(omega) > 1.0:
 		return false
-	var zakres := absf(_hi - _lo)
-	if absf(q) > zakres * 0.6:
+	if absf(q) > _zakres() * 0.6:
 		return false
-	omega = (1.0 if _hi > 0.0 else -1.0) * sila
+	var znak := 1.0 if _hi > 0.0 else -1.0
+	if dwustronne:
+		znak = _znak_od_zrodla(zrodlo)
+	omega = znak * sila
 	set_physics_process(true)
 	return true
+
+
+# Zwraca +1 albo -1: w którą stronę obrócić drzwi, żeby odsunęły się od źródła pchnięcia
+func _znak_od_zrodla(zrodlo: Vector3) -> float:
+	if not zrodlo.is_finite():
+		zrodlo = _najblizszy_wrog_poz()
+	if not zrodlo.is_finite():
+		return 1.0
+	if _kolizja == null or not is_instance_valid(_kolizja):
+		_kolizja = _szukaj_kolizji(self)
+	if _kolizja == null:
+		return 1.0
+
+	var os_w := (global_transform.basis * _os).normalized()
+	var srodek := _kolizja.global_position
+	var od_zawiasu := srodek - global_position
+	od_zawiasu -= os_w * od_zawiasu.dot(os_w)
+	if od_zawiasu.length() < 0.01:
+		return 1.0
+	# kierunek, w którym skrzydło rusza się przy dodatnim q (prawoskrętny obrót wokół osi)
+	var styczna := os_w.cross(od_zawiasu).normalized()
+	return -1.0 if styczna.dot(zrodlo - srodek) > 0.0 else 1.0
+
+
+func _szukaj_kolizji(wezel: Node) -> CollisionShape3D:
+	for d in wezel.get_children():
+		if d is CollisionShape3D:
+			return d as CollisionShape3D
+		var w := _szukaj_kolizji(d)
+		if w != null:
+			return w
+	return null
+
+
+func _najblizszy_wrog_poz() -> Vector3:
+	var najblizej := Vector3.INF
+	var dyst := INF
+	for w in get_tree().get_nodes_in_group("wrog"):
+		var n := w as Node3D
+		if n == null:
+			continue
+		var d := n.global_position.distance_to(global_position)
+		if d < dyst:
+			dyst = d
+			najblizej = n.global_position
+	return najblizej
 
 
 # ---------- Wejście: LPM ----------
@@ -267,8 +330,7 @@ func _physics_process(delta: float) -> void:
 			q = _hi
 			omega = -absf(omega) * odbicie
 
-		var zakres := maxf(_hi - _lo, 0.0001)
-		if absf(q) < zakres * zatrzask and absf(omega) < _v_stop * 4.0:
+		if absf(q) < _zakres() * zatrzask and absf(omega) < _v_stop * 4.0:
 			q = 0.0
 			omega = 0.0
 

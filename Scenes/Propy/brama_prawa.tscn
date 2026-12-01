@@ -109,6 +109,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.005793929, 0)
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.2144427, 0.7257253, 0.14764416)
 script = ExtResource("3_wsw7q")
 kat_otwarcia = -90.0
+dwustronne = true
 
 [node name="gate_P_002" type="MeshInstance3D" parent="gate_p/AnimatableBody3D" unique_id=2098031448]
 transform = Transform3D(0.11286026, 0, 0, 0, 0.11286026, 0, 0, 0, 0.11286026, -2.119122, -0.6707727, -0.003596425)

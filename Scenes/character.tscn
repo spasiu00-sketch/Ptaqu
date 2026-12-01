@@ -1250,5 +1250,5 @@ script = ExtResource("28_vl1po")
 [node name="powierzchnie" type="Node3D" parent="." unique_id=2108467324]
 
 [node name="czarnystwor" parent="." unique_id=1649121240 instance=ExtResource("7_8iu2w")]
-transform = Transform3D(-0.999988, 0, -0.004892417, 0, 1, 0, 0.004892417, 0, -0.999988, -0.25030237, 0, 2.1074462)
+transform = Transform3D(-0.999988, 0, -0.004892417, 0, 1, 0, 0.004892417, 0, -0.999988, -0.25030237, -1.8137517, 0.17943168)
 debug_widzenie = true

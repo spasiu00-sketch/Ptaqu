@@ -110,6 +110,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.156069, 0, 0)
 [node name="AnimatableBody3D" type="AnimatableBody3D" parent="gate_l" unique_id=413584914]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.9701915, 0.6621777, 0)
 script = ExtResource("3_dnql2")
+dwustronne = true
 
 [node name="gate_P_004" type="MeshInstance3D" parent="gate_l/AnimatableBody3D" unique_id=1579669419]
 transform = Transform3D(0.11286026, 0, 0, 0, 0.11286026, 0, 0, 0, 0.11286026, 2.1921358, -0.60722506, 0.012806177)

@@ -1,7 +1,7 @@
 extends CanvasLayer
 # Intro po starcie nowej gry: tło pojawia się powoli, napisy wchodzą fade'em,
 # a w miejscu [OBRAZEK] w treści płynnie pojawia się grafika z Inspektora na tej samej stronie.
-# SPACJA (lub ESC) = pomiń.
+# SPACJA, ESC (lub przycisk pada) = pomiń.
 
 @export_group("Treść")
 @export var nazwa_postaci: String = "IMIĘ NAZWISKO"
@@ -72,6 +72,12 @@ func _ready() -> void:
 	add_to_group(GRUPA)
 	_zbuduj()
 	_start.call_deferred()
+
+
+func _exit_tree() -> void:
+	# gdyby intro zniknęło w trakcie (np. zmiana sceny), nie zostawiamy zapauzowanej gry
+	if pauzuj_gre and get_tree() != null and get_tree().paused and is_in_group(GRUPA):
+		get_tree().paused = false
 
 
 func _podziel(txt: String) -> PackedStringArray:
@@ -182,7 +188,7 @@ func _zbuduj_strone(txt: String) -> void:
 
 	for surowa in txt.split("\n"):
 		var s := surowa.strip_edges()
-		
+
 		# Jeśli w linii wpisano [OBRAZEK], wstawiamy TextureRect bezpośrednio w przepływ strony
 		if s.to_lower().contains("[obrazek]") or s.to_lower() == "img":
 			if _globalny_indeks_obrazka < strony_obrazkowe.size() and strony_obrazkowe[_globalny_indeks_obrazka] != null:
@@ -207,7 +213,7 @@ func _zbuduj_strone(txt: String) -> void:
 			odstep.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			_strona_box.add_child(odstep)
 			continue
-			
+
 		var l := _etykieta(s, rozmiar_tekstu, kolor_tekstu)
 		_strona_box.add_child(l)
 		_linie.append(l)
@@ -222,15 +228,27 @@ func _start() -> void:
 	_przebieg()
 
 
-func _fade(w: CanvasItem, cel: float, czas: float) -> void:
+func _nowy_tween() -> Tween:
+	# tween należy do tego węzła (działa też przy zapauzowanej grze, bo węzeł ma PROCESS_MODE_ALWAYS);
+	# trzymamy go na liście, żeby skip mógł przerwać wszystko naraz
+	_tweeny = _tweeny.filter(func(t: Tween) -> bool: return t.is_valid())
 	var tw := create_tween()
+	_tweeny.append(tw)
+	return tw
+
+
+func _fade(w: CanvasItem, cel: float, czas: float) -> void:
+	var tw := _nowy_tween()
 	tw.set_trans(Tween.TRANS_SINE)
 	tw.tween_property(w, "modulate:a", cel, maxf(czas, 0.01))
-	_tweeny.append(tw)
 
 
+# Czekanie przez tween węzła: gdy intro zniknie albo zostanie pominięte (tweeny ubite),
+# funkcja po prostu się nie wznawia, zamiast wznawiać się na nieistniejącym obiekcie.
 func _czekaj(czas: float) -> void:
-	await get_tree().create_timer(maxf(czas, 0.01)).timeout
+	var tw := _nowy_tween()
+	tw.tween_interval(maxf(czas, 0.01))
+	await tw.finished
 
 
 func _przebieg() -> void:
@@ -254,7 +272,7 @@ func _przebieg() -> void:
 	# 3) strony: tekst i opcjonalne obrazki wewnątrz nich
 	for i in _strony.size():
 		_zbuduj_strone(_strony[i])
-		
+
 		for l in _linie:
 			_fade(l, 1.0, czas_pojawiania_linii)
 			await _czekaj(odstep_miedzy_liniami)
@@ -279,8 +297,13 @@ func _przebieg() -> void:
 func _input(event: InputEvent) -> void:
 	if _koniec:
 		return
+	var pomin := false
 	if event is InputEventKey and event.pressed and not event.echo \
 			and (event.physical_keycode == KEY_SPACE or event.physical_keycode == KEY_ESCAPE):
+		pomin = true
+	elif event is InputEventJoypadButton and event.pressed:
+		pomin = true
+	if pomin:
 		get_viewport().set_input_as_handled()
 		_zakoncz(czas_skipu)
 
@@ -292,10 +315,12 @@ func _zakoncz(czas: float) -> void:
 	for t in _tweeny:
 		if t.is_valid():
 			t.kill()
+	_tweeny.clear()
 	var tw := create_tween()
 	tw.tween_property(_root, "modulate:a", 0.0, maxf(czas, 0.01))
 	await tw.finished
 	if pauzuj_gre:
 		get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	remove_from_group(GRUPA)
 	queue_free()
