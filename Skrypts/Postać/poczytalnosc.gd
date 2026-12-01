@@ -23,6 +23,7 @@ signal zmieniono(aktualna: float, maksimum: float)
 signal wyczerpana
 
 const AudioLoop := preload("res://Skrypts/MENU/audio_loop.gd")
+const EkranPoczytalnosciScript := preload("res://Skrypts/Postać/poczytalnosc_ekran.gd")
 
 const SHADER_NAKLADKI := """
 shader_type canvas_item;
@@ -71,6 +72,9 @@ void fragment() {
 @export_flags_3d_physics var maska_scian: int = 1
 @export var obrazenia_przy_zerze: float = 1.0       # HP na sekundę, gdy poczytalność = 0 (0 = wyłączone)
 
+@export_group("Ekran")
+@export var ekran_wlaczony: bool = true              # pasek poczytalności w lewym dolnym rogu
+
 @export_group("Skutki")
 @export var skutki_wlaczone: bool = true            # false = poczytalność liczy się, ale nic nie wpływa na grę
 @export var oczy_mnoznik_przerwy: float = 0.15      # przerwa między oczami przy obłędzie (ułamek bazowej)
@@ -110,6 +114,7 @@ var _czas: float = 0.0
 var _zero_wyslane: bool = false
 var _skutki_byly: bool = false
 
+var _ekran: EkranPoczytalnosci
 var _warstwa: CanvasLayer
 var _kopia: BackBufferCopy
 var _rect: ColorRect
@@ -128,6 +133,7 @@ func _ready() -> void:
 	wartosc = maksimum * clampf(start_procent, 0.0, 100.0) / 100.0
 	_t = 1.0 - wartosc / maxf(maksimum, 0.001)
 	_zbuduj_nakladke()
+	_zbuduj_ekran()
 	_zbuduj_audio()
 	_odswiez_cele.call_deferred()
 
@@ -415,6 +421,17 @@ func _glitch_losowy(delta: float) -> void:
 		var g := _pobierz_glitch()
 		if g != null:
 			g.trigger(randf_range(0.1, 0.3), randf_range(0.4, 0.9))
+
+
+# ---------- Ekran ----------
+
+func _zbuduj_ekran() -> void:
+	if not ekran_wlaczony:
+		return
+	_ekran = EkranPoczytalnosciScript.new()
+	_ekran.name = "EkranPoczytalnosci"
+	_ekran.poczytalnosc = self
+	add_child(_ekran)
 
 
 # ---------- Nakładka ----------

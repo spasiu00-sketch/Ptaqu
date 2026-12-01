@@ -4,26 +4,9 @@ extends CharacterBody3D
 signal health_changed(current: float, maximum: float)
 signal died
 
-const SPEED := 4.0
-const SPRINT_SPEED := 7.0
-const JUMP_VELOCITY := 4.5
-const MOUSE_SENS := 0.002
 const MAX_LOOK_ANGLE := deg_to_rad(89)
 const MIN_MOVE_SPEED := 0.5
-const BOB_SPEED_FACTOR := 1.6
-const IDLE_BREATH_AMOUNT := 0.002
-const IDLE_BREATH_SPEED := 1.5
 const CAPSULE_MIN_MARGIN := 0.01
-
-# --- Poprawione ustawienia Head Bobbing (zmniejszona amplituda Y dla płynniejszego horyzontu) ---
-const BOB_FREQ := 1.8
-const BOB_AMP_Y := 0.012
-const BOB_AMP_X := 0.015
-const BOB_ROLL := 0.025
-const BOB_SMOOTH := 10.0
-const BOB_SPRINT_AMP := 1.2
-const BOB_SPRINT_ROLL := 1.8
-const BOB_CROUCH_AMP := 0.5
 
 const SOUND_SILENT_DB := -60.0
 
@@ -42,13 +25,15 @@ const FATIGUE_BLUR_SHADER := """
 shader_type canvas_item;
 uniform sampler2D ekran : hint_screen_texture, filter_linear_mipmap;
 uniform float sila : hint_range(0.0, 1.0) = 0.0;
+uniform float blur_lod = 3.5;
+uniform float vignette_strength = 0.6;
 
 void fragment() {
 	vec2 uv = SCREEN_UV;
 	float d = distance(uv, vec2(0.5));
-	float lod = sila * 3.5 * (0.4 + d * 1.2);
+	float lod = sila * blur_lod * (0.4 + d * 1.2);
 	vec3 c = textureLod(ekran, uv, lod).rgb;
-	float winieta = smoothstep(0.35, 0.9, d) * sila * 0.6;
+	float winieta = smoothstep(0.35, 0.9, d) * sila * vignette_strength;
 	c *= 1.0 - winieta;
 	COLOR = vec4(c, 1.0);
 }
@@ -75,6 +60,26 @@ const INPUT_KEYS := {
 @export_group("Ruch")
 @export var acceleration: float = 60.0
 @export var deceleration: float = 80.0
+@export var walk_speed: float = 4.0                 # chód (Łowca goni z predkosc_poscigu 4.6)
+@export var sprint_speed: float = 7.0
+@export var jump_velocity: float = 4.5              # ok. 1 m w górę przy grawitacji 9.8
+
+@export_group("Kamera")
+@export_range(0.0002, 0.01, 0.0001) var mouse_sensitivity: float = 0.002
+@export var invert_y: bool = false                  # true = mysz w górę patrzy w dół
+
+@export_group("Head bob")
+@export var head_bob_freq: float = 1.8              # częstotliwość kołysania
+@export var head_bob_amount_x: float = 0.015        # wychylenie na boki (m)
+@export var head_bob_amount_y: float = 0.012        # wychylenie w pionie (m) - mniejsze = spokojniejszy horyzont
+@export_range(0.5, 4.0, 0.1) var head_bob_sprint_multiplier: float = 1.2
+@export_range(0.0, 1.0, 0.05) var head_bob_crouch_multiplier: float = 0.5
+@export var head_bob_roll: float = 0.025            # przechył głowy (rad)
+@export_range(0.5, 4.0, 0.1) var head_bob_sprint_roll_multiplier: float = 1.8
+@export var head_bob_smooth: float = 10.0           # jak szybko kołysanie dogania cel
+@export var head_bob_speed_factor: float = 1.6      # kołysanie szybsze przy szybszym chodzie
+@export var idle_breath_amount: float = 0.002       # oddychanie w miejscu (m)
+@export var idle_breath_speed: float = 1.5
 
 @export_group("Wytrzymałość")
 @export var stamina_enabled: bool = true
@@ -85,6 +90,8 @@ const INPUT_KEYS := {
 @export var fatigue_sway_amount: float = 0.05
 @export var fatigue_roll_amount: float = 0.06
 @export_range(0.0, 1.0, 0.05) var fatigue_blur_amount: float = 1.0
+@export_range(0.0, 8.0, 0.1) var fatigue_blur_lod: float = 3.5        # rozmycie przy pełnym zmęczeniu
+@export_range(0.0, 1.0, 0.05) var fatigue_blur_vignette: float = 0.6   # winieta przy pełnym zmęczeniu
 @export var exhausted_rest_time: float = 5.0
 
 @export_group("Życie")
@@ -160,7 +167,7 @@ const INPUT_KEYS := {
 
 @export_group("Animacje postaci")
 @export var anim_player: AnimationPlayer
-@export var anim_folder: String = "res://animations/"
+@export var anim_folder: String = "res://Animations/"   # wielkość liter ma znaczenie przy eksporcie (Linux/Steam Deck)
 @export var anim_blend: float = 0.2
 @export var sprint_anim_speed: float = 1.4
 @export var anim_transition_speed: float = 1.0
@@ -170,6 +177,16 @@ const INPUT_KEYS := {
 @export_group("Skok")
 @export_range(0.0, 1.0, 0.05) var jump_launch_ratio: float = 1.0
 @export var jump_blocks_movement: bool = true
+
+@export_group("Lądowanie")
+@export var landing_dip_per_speed: float = 0.014    # zanurzenie kamery na 1 m/s upadku (m)
+@export var landing_dip_max: float = 0.16           # maksymalne zanurzenie kamery (m); 0 = bez zanurzania
+@export var landing_dip_recovery: float = 11.0      # szybkość powrotu kamery (1/s)
+@export var landing_min_speed: float = 1.5          # łagodniejsze lądowanie = brak dźwięku (m/s)
+@export var landing_sounds: Array[AudioStream] = [] # puste = bierze dźwięk kroku z powierzchni, niżej i głośniej
+@export var landing_volume_db: float = -1.0
+@export var landing_pitch: float = 0.8              # niżej niż krok = brzmi jak ciężkie wylądowanie
+@export var debug_landing: bool = false
 
 @export_group("Czerwone oczy")
 @export var oczy_wlaczone: bool = true
@@ -185,6 +202,7 @@ var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 var camera_base_pos: Vector3 = Vector3.ZERO
 
 var footstep_player: AudioStreamPlayer = null
+var landing_player: AudioStreamPlayer = null
 var _teren_szukany: bool = false
 var _ostatni_id_tekstury: int = -1
 var breath_player: AudioStreamPlayer = null
@@ -227,6 +245,9 @@ var _moving: bool = false
 var _sprinting: bool = false
 var step_progress: float = 0.0
 
+var _land_offset: float = 0.0      # zanurzenie kamery po lądowaniu (ujemne = w dół)
+var _byl_w_powietrzu: bool = false
+
 var _sprint_time: float = 0.0
 var _breath_left: float = 0.0
 var _heart_left: float = 0.0
@@ -265,6 +286,7 @@ func _ready() -> void:
 	set_process(false)
 	_setup_input_actions()
 	_setup_footstep_player()
+	_setup_landing_player()
 	_setup_sprint_audio()
 	_create_prompt_label()
 	_find_nodes()
@@ -453,6 +475,8 @@ func _setup_fatigue_blur() -> void:
 	shader.code = FATIGUE_BLUR_SHADER
 	_fatigue_blur_mat = ShaderMaterial.new()
 	_fatigue_blur_mat.shader = shader
+	_fatigue_blur_mat.set_shader_parameter("blur_lod", fatigue_blur_lod)
+	_fatigue_blur_mat.set_shader_parameter("vignette_strength", fatigue_blur_vignette)
 
 	_fatigue_blur_copy = BackBufferCopy.new()
 	_fatigue_blur_copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
@@ -758,7 +782,8 @@ func _update_crouch_camera(delta: float) -> bool:
 		new_offset = target
 	_cam_offset = new_offset
 
-	camera.position = camera_base_pos + Vector3(0.0, _cam_offset, 0.0) + _head_bob_offset + _applied_extra
+	camera.position = camera_base_pos + Vector3(0.0, _cam_offset + _land_offset, 0.0) \
+			+ _head_bob_offset + _applied_extra
 	return new_offset != target
 
 
@@ -812,8 +837,11 @@ func _input(event: InputEvent) -> void:
 
 
 func _look(relative: Vector2) -> void:
-	rotate_y(-relative.x * MOUSE_SENS)
-	camera.rotation.x = clampf(camera.rotation.x - relative.y * MOUSE_SENS, -MAX_LOOK_ANGLE, MAX_LOOK_ANGLE)
+	rotate_y(-relative.x * mouse_sensitivity)
+	var kierunek_y := 1.0 if invert_y else -1.0   # mysz w górę = patrzysz w górę
+	camera.rotation.x = clampf(
+			camera.rotation.x + kierunek_y * relative.y * mouse_sensitivity,
+			-MAX_LOOK_ANGLE, MAX_LOOK_ANGLE)
 	mouse_input += relative
 
 
@@ -877,11 +905,17 @@ func _update_prompt() -> void:
 
 
 func _setup_footstep_player() -> void:
-	footstep_player = find_child("FootstepPlayer", true, false) as AudioStreamPlayer
+	# Uwaga: AudioStreamPlayer3D NIE dziedziczy po AudioStreamPlayer, więc scenowego
+	# FootstepPlayer (3D) nie da się przypisać wprost - bierzemy z niego domyślny dźwięk,
+	# inaczej brak pasującej powierzchni = cisza w krokach.
+	var znaleziony := find_child("FootstepPlayer", true, false)
+	footstep_player = znaleziony as AudioStreamPlayer
 	if footstep_player == null:
 		footstep_player = AudioStreamPlayer.new()
 		footstep_player.name = "FootstepPlayer"
 		add_child(footstep_player)
+		if znaleziony != null:
+			footstep_player.stream = znaleziony.get("stream") as AudioStream
 	footstep_player.volume_db = footstep_volume_db
 	footstep_player.max_polyphony = 3
 
@@ -991,6 +1025,67 @@ func _znajdz_terrain3d(wezel: Node) -> Node3D:
 	return null
 
 
+# --- Lądowanie: zanurzenie kamery + dźwięk ---
+func _setup_landing_player() -> void:
+	landing_player = get_node_or_null("LandingPlayer") as AudioStreamPlayer
+	if landing_player == null:
+		landing_player = AudioStreamPlayer.new()
+		landing_player.name = "LandingPlayer"
+		add_child(landing_player)
+	landing_player.max_polyphony = 2
+
+
+# Kamera wraca po zanurzeniu. Wołane zawsze, także po śmierci, żeby offset nie został na stałe.
+func _odswiez_ladowanie(delta: float) -> void:
+	if _land_offset == 0.0:
+		return
+	_land_offset *= exp(-landing_dip_recovery * delta)
+	if absf(_land_offset) < 0.0005:
+		_land_offset = 0.0
+
+
+# Wołane zaraz po move_and_slide(): dotknięcie ziemi po locie = lądowanie.
+func _wykryj_ladowanie(predkosc_y_przed: float) -> void:
+	var na_ziemi := is_on_floor()
+	if na_ziemi and _byl_w_powietrzu and predkosc_y_przed < 0.0:
+		_uderzenie(-predkosc_y_przed)
+	_byl_w_powietrzu = not na_ziemi
+
+
+func _uderzenie(predkosc: float) -> void:
+	# im szybszy upadek, tym mocniej siada kamera (nie więcej niż landing_dip_max)
+	_land_offset = -clampf(predkosc * landing_dip_per_speed, 0.0, landing_dip_max)
+	_zagraj_ladowanie(predkosc)
+	if debug_landing:
+		print("ladowanie: %.1f m/s -> kamera %.3f m" % [predkosc, _land_offset])
+
+
+# Dźwięk lądowania. Bez klipów w "Landing Sounds" bierze krok z powierzchni pod graczem,
+# tylko niżej (landing_pitch) i głośniej - ciężki krok czyta się jak wylądowanie.
+func _zagraj_ladowanie(predkosc: float) -> void:
+	if landing_player == null or predkosc < landing_min_speed:
+		return
+	var dzwieki: Array[AudioStream] = []
+	if not landing_sounds.is_empty():
+		dzwieki = landing_sounds
+	else:
+		var powierzchnia := _powierzchnia_pod_graczem()
+		if powierzchnia != null and not powierzchnia.dzwieki.is_empty():
+			dzwieki = powierzchnia.dzwieki
+		elif not footstep_sounds.is_empty():
+			dzwieki = footstep_sounds
+		elif footstep_player != null and footstep_player.stream != null:
+			dzwieki.append(footstep_player.stream)
+	if dzwieki.is_empty():
+		return
+	landing_player.stream = dzwieki.pick_random()
+	landing_player.pitch_scale = landing_pitch * randf_range(0.96, 1.04)
+	# mocniejszy upadek = głośniej (maks. +8 dB)
+	landing_player.volume_db = landing_volume_db \
+			+ 8.0 * clampf((predkosc - landing_min_speed) / 8.0, 0.0, 1.0)
+	landing_player.play()
+
+
 func _setup_sprint_audio() -> void:
 	breath_player = _make_loop_player("BreathPlayer", breath_volume_db)
 	heart_player = _make_loop_player("HeartPlayer", heartbeat_volume_db)
@@ -1098,14 +1193,14 @@ func _update_held_flashlight(delta: float) -> void:
 
 func _calc_target_bob(delta: float) -> Vector3:
 	if _moving:
-		bob_time += delta * _h_speed * BOB_SPEED_FACTOR
+		bob_time += delta * _h_speed * head_bob_speed_factor
 		return Vector3(
 			cos(bob_time) * bob_amount,
 			sin(bob_time * 2.0) * bob_amount * 0.7,
 			0.0
 		)
 	_breath_time += delta
-	return Vector3(0.0, sin(_breath_time * IDLE_BREATH_SPEED) * IDLE_BREATH_AMOUNT, 0.0)
+	return Vector3(0.0, sin(_breath_time * idle_breath_speed) * idle_breath_amount, 0.0)
 
 
 func _calc_target_sway() -> Vector3:
@@ -1117,6 +1212,7 @@ func _calc_target_sway() -> Vector3:
 
 
 func _physics_process(delta: float) -> void:
+	_odswiez_ladowanie(delta)
 	if _dead:
 		_physics_dead(delta)
 		return
@@ -1124,7 +1220,9 @@ func _physics_process(delta: float) -> void:
 	_update_crouch()
 	_apply_gravity_and_jump(delta)
 	_apply_movement(delta)
+	var predkosc_y_przed := velocity.y
 	move_and_slide()
+	_wykryj_ladowanie(predkosc_y_przed)
 	_pchaj_obiekty(Vector2(velocity.x, velocity.z).length())
 
 	_h_speed = Vector2(velocity.x, velocity.z).length()
@@ -1205,7 +1303,7 @@ func _start_jump() -> void:
 func _launch_jump() -> void:
 	_jump_pending = false
 	_jumped = true
-	velocity.y = JUMP_VELOCITY
+	velocity.y = jump_velocity
 
 
 func _apply_movement(delta: float) -> void:
@@ -1215,12 +1313,12 @@ func _apply_movement(delta: float) -> void:
 		input_dir = Input.get_vector("left", "right", "forward", "back")
 	var direction := (basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 
-	var speed := SPEED
+	var speed := walk_speed
 	if _crouching:
 		speed = crouch_speed
 	elif input_dir != Vector2.ZERO and Input.is_action_pressed("sprint") and _can_sprint() \
 			and not kontrola_zablokowana and not is_resting():
-		speed = SPRINT_SPEED
+		speed = sprint_speed
 
 	var rate := acceleration if direction != Vector3.ZERO else deceleration
 	var horizontal := Vector2(velocity.x, velocity.z).move_toward(
@@ -1238,21 +1336,21 @@ func _update_head_bob(delta: float) -> void:
 		var amp := 1.0
 		var roll_amp := 1.0
 		if _sprinting:
-			amp = BOB_SPRINT_AMP
-			roll_amp = BOB_SPRINT_ROLL
+			amp = head_bob_sprint_multiplier
+			roll_amp = head_bob_sprint_roll_multiplier
 		elif _crouching:
-			amp = BOB_CROUCH_AMP
-			roll_amp = BOB_CROUCH_AMP
+			amp = head_bob_crouch_multiplier
+			roll_amp = head_bob_crouch_multiplier
 
-		bob_czas += delta * _h_speed * BOB_FREQ * 0.5
+		bob_czas += delta * _h_speed * head_bob_freq * 0.5
 		cel_poz = Vector3(
-			cos(bob_czas) * BOB_AMP_X * amp,
-			sin(bob_czas * 2.0) * BOB_AMP_Y * amp,
+			cos(bob_czas) * head_bob_amount_x * amp,
+			sin(bob_czas * 2.0) * head_bob_amount_y * amp,
 			0.0
 		)
-		cel_roll = cos(bob_czas) * BOB_ROLL * roll_amp
+		cel_roll = cos(bob_czas) * head_bob_roll * roll_amp
 
-	var smooth := 1.0 - exp(-BOB_SMOOTH * delta)
+	var smooth := 1.0 - exp(-head_bob_smooth * delta)
 
 	_head_bob_offset = _head_bob_offset.lerp(cel_poz, smooth)
 	_applied_extra = _applied_extra.lerp(camera_extra_offset, smooth)
@@ -1265,7 +1363,8 @@ func _update_head_bob(delta: float) -> void:
 	var fatigue_roll := sin(_fatigue_time * 0.9) * fatigue_roll_amount * blisko
 
 	camera.rotation.z = _head_bob_roll + fatigue_roll
-	camera.position = camera_base_pos + Vector3(0.0, _cam_offset, 0.0) + _head_bob_offset + _applied_extra
+	camera.position = camera_base_pos + Vector3(0.0, _cam_offset + _land_offset, 0.0) \
+			+ _head_bob_offset + _applied_extra
 
 
 func _disable_collisions(node: Node) -> void:

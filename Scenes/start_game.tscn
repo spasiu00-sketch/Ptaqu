@@ -243,7 +243,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8.8102, 1.0266833, 3.8230138)
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8.8102, 1.9737887, 36.350754)
 
 [node name="Marker3D3" type="Marker3D" parent="Trasa" unique_id=1272181531]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -22.00676, 1.2311122, 28.345034)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -22.00676, 0.34498525, 28.345036)
 
 [node name="Marker3D4" type="Marker3D" parent="Trasa" unique_id=1491262487]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -19.530441, 1.0971256, 3.7947044)

@@ -29,6 +29,7 @@
 [ext_resource type="Resource" uid="uid://d1jcry5yjguiv" path="res://Items/Bateria.tres" id="20_1g2gg"]
 [ext_resource type="PackedScene" uid="uid://d3lxdlev74n0f" path="res://Scenes/przedmioty/bateria.tscn" id="25_4kq8q"]
 [ext_resource type="Script" uid="uid://b6kiu22v24r88" path="res://Skrypts/Postać/poczytalnosc.gd" id="28_vl1po"]
+[ext_resource type="Script" uid="uid://c0v7qj0xbktl6" path="res://Skrypts/Postać/halas_gracza.gd" id="29_halo1"]
 
 [sub_resource type="GDScript" id="GDScript_7iw6i"]
 script/source = "extends Node3D
@@ -1241,6 +1242,9 @@ debug_shape_custom_color = Color(0.73333335, 0, 0, 1)
 
 [node name="poczytalnosc" type="Node3D" parent="herO" unique_id=875511350]
 script = ExtResource("28_vl1po")
+
+[node name="HalasGracza" type="Node" parent="herO" unique_id=2025032601]
+script = ExtResource("29_halo1")
 
 [node name="powierzchnie" type="Node3D" parent="." unique_id=2108467324]
 

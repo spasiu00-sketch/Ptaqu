@@ -647,9 +647,21 @@ func _przelicz_nav() -> void:
 	if _agent == null:
 		return
 	var mapa := _agent.get_navigation_map()
+	# Sam region jeszcze nic nie znaczy: region z niewypieczoną siatką ma zerowy zasięg
+	# i agent nie znajdzie żadnej ścieżki (patrz _regiony_maja_siatke).
 	_nav_ok = mapa.is_valid() \
 			and NavigationServer3D.map_get_iteration_id(mapa) > 0 \
-			and not NavigationServer3D.map_get_regions(mapa).is_empty()
+			and _regiony_maja_siatke(mapa)
+
+
+# Czy jakikolwiek region mapy ma realną siatkę do chodzenia (a nie tylko węzeł w scenie).
+# Bez tego wróg "myśli", że nawigacja działa, i idzie na wprost przez ściany.
+func _regiony_maja_siatke(mapa: RID) -> bool:
+	for r in NavigationServer3D.map_get_regions(mapa):
+		var b: AABB = NavigationServer3D.region_get_bounds(r)
+		if b.size.x > 0.0 and b.size.z > 0.0:
+			return true
+	return false
 
 
 # Przyciąga punkt do siatki nawigacji (losowy punkt obok celu może leżeć w ścianie)
