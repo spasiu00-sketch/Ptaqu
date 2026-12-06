@@ -11,13 +11,13 @@
 [ext_resource type="AudioStream" uid="uid://mgdjcndqvgv5" path="res://Sounds/Ambient/580453__szegvari__dark-horror-forest-soundscape.wav" id="6_46op0"]
 [ext_resource type="Texture2D" uid="uid://con0eb3m0hohh" path="res://JUMP/kiszak2.png" id="6_u7jam"]
 [ext_resource type="PackedScene" uid="uid://butl8frkc3sqx" path="res://Scenes/słup.tscn" id="7_avyfn"]
-[ext_resource type="PackedScene" uid="uid://brw4nb4620u43" path="res://Scenes/Bateria.tscn" id="9_ce2wr"]
 [ext_resource type="Script" uid="uid://dr1pcyofeho26" path="res://Skrypts/Interakcja/Migotanie_swiateł.gd" id="9_u5pcf"]
 [ext_resource type="Script" uid="uid://bg52aduhtm6o4" path="res://Skrypts/przedmioty/prop_spawner.gd" id="9_uk4b7"]
 [ext_resource type="Script" uid="uid://b6hh7chvgo55x" path="res://Skrypts/MENU/Niebo.gd" id="12_7qaaq"]
 [ext_resource type="Script" uid="uid://7eodsibmmf2u" path="res://Skrypts/MENU/Intro.gd" id="14_u5pcf"]
 [ext_resource type="Script" uid="uid://c2pdrxisw4v5h" path="res://Skrypts/MENU/Pauza.gd" id="15_ihq08"]
-[ext_resource type="PackedScene" uid="uid://dexy5pm15hq7k" path="res://mapa_gry.tscn" id="15_u5pcf"]
+[ext_resource type="PackedScene" uid="uid://dexy5pm15hq7k" path="res://Scenes/mapa_gry.tscn" id="15_u5pcf"]
+[ext_resource type="PackedScene" uid="uid://brw4nb4620u43" path="res://Scenes/przedmioty/bateria.tscn" id="16_6g1bp"]
 [ext_resource type="PackedScene" uid="uid://o7jf7y4cjkcx" path="res://Scenes/villain.tscn" id="19_6g1bp"]
 [ext_resource type="Script" uid="uid://cjq5p4ln5wp8y" path="res://Skrypts/Lowca/trasa_patrol.gd" id="20_6g1bp"]
 
@@ -143,6 +143,9 @@ shape = SubResource("BoxShape3D_sn0t7")
 [node name="HERO" parent="." unique_id=94253958 instance=ExtResource("2_xkwxp")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.0036299229, 1.6456242, 17.090406)
 
+[node name="czapka" parent="HERO/herO/Camera3D/Cofanie/reka/latarka" parent_id_path=PackedInt32Array(94253958, 1195649819) index="1" unique_id=611045661]
+transform = Transform3D(0, -1, 0, 1, 0, 0, 0, 0, 1, 0.17758179, 0, 0)
+
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=1680082795]
 transform = Transform3D(-0.70029926, 0.7138494, 0, -0.7138494, -0.70029926, 0, 0, 0, 1, 0, 29.80575, 0)
 light_energy = 0.1
@@ -193,7 +196,8 @@ transform = Transform3D(-0.50000006, 0, 0.8660254, 0, 1, 0, -0.8660254, 0, -0.50
 [node name="Bateria_spawner" type="Node3D" parent="." unique_id=1889439638]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -4.2466717)
 script = ExtResource("9_uk4b7")
-scene_to_spawn = ExtResource("9_ce2wr")
+scene_to_spawn = ExtResource("16_6g1bp")
+spawn_chance = 1.0
 
 [node name="Marker3D5" type="Marker3D" parent="Bateria_spawner" unique_id=59823521]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.16017318, 1.7380171, 17.540577)
@@ -215,6 +219,9 @@ gizmo_extents = 0.57
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.15147519, 1.761879, 18.316343)
 gizmo_extents = 0.57
 
+[node name="latarka" parent="." unique_id=1697802350 instance=ExtResource("4_redxk")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.21296382, 2.1336727, 14.997753)
+
 [node name="Mapa_Gry" parent="." unique_id=336073833 instance=ExtResource("15_u5pcf")]
 
 [node name="SpotLight3D2" type="SpotLight3D" parent="." unique_id=800066085]
@@ -228,9 +235,6 @@ shadow_bias = 10.0
 distance_fade_enabled = true
 spot_range = 25.086533
 script = ExtResource("9_u5pcf")
-
-[node name="Latarka" parent="." unique_id=1327510861 instance=ExtResource("4_redxk")]
-transform = Transform3D(0.08, 0, 0, 0, 0.08, 0, 0, 0, 0.08, 0, 2.513739, 15.023564)
 
 [node name="Trasa" type="Node3D" parent="." unique_id=109213199]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6403694, 5.974)
@@ -263,6 +267,7 @@ punkty_patrolu = [NodePath("../../Trasa/Marker3D"), NodePath("../../Trasa/Marker
 transform = Transform3D(-1, 0, 8.742278e-08, 0, 1, 0, -8.742278e-08, 0, -1, 0, 0.58251953, 0)
 
 [editable path="HERO"]
+[editable path="HERO/herO/Camera3D/Cofanie/reka/latarka"]
 [editable path="Node3D4"]
 [editable path="Mapa_Gry"]
 [editable path="Villain"]

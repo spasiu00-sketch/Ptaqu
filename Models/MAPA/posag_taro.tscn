@@ -1,0 +1,26 @@
+[gd_scene format=3 uid="uid://8fk83wujm3ja"]
+
+[ext_resource type="PackedScene" uid="uid://cfm4hbp0d1ixi" path="res://Models/MAPA/taro_posag.glb" id="1_pg8pe"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_bhunq"]
+size = Vector3(2.3669434, 0.68582153, 2.4935913)
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_bhunq"]
+height = 2.7443848
+radius = 0.97314453
+
+[node name="Node3D" type="Node3D" unique_id=946144865]
+
+[node name="StaticBody3D" type="StaticBody3D" parent="." unique_id=1200034164]
+transform = Transform3D(1, -4.371139e-08, -4.371139e-08, 4.371139e-08, 1, 0, 4.371139e-08, -1.9106855e-15, 1, 4.284084e-08, 0, 0)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StaticBody3D" unique_id=519827737]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.026000977, 0.2325592, 0.16519165)
+shape = SubResource("BoxShape3D_bhunq")
+
+[node name="CollisionShape3D2" type="CollisionShape3D" parent="StaticBody3D" unique_id=1460872535]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2532959, 0.1728828)
+shape = SubResource("CylinderShape3D_bhunq")
+
+[node name="taro_posag" parent="." unique_id=26317628 instance=ExtResource("1_pg8pe")]
+transform = Transform3D(1.15, -5.0268092e-08, -5.0268092e-08, 4.998417e-08, 1.1499817, -0.0064770994, 5.0550415e-08, 0.0064770994, 1.1499817, 0.071612574, -0.048455715, -3.6297584)

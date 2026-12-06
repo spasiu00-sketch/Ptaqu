@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://7lqo6cgbo8j0"
-path="res://.godot/imported/Untitled_test animacji.glb-06e67c237a5f8f76a719327fa176d56d.scn"
+uid="uid://dpbldcuvx3xkd"
+path="res://.godot/imported/latarka.glb-14cc75b5c07ac1c8300f31dea48e49cd.scn"
 
 [deps]
 
-source_file="res://Models/Latarka/Untitled_test animacji.glb"
-dest_files=["res://.godot/imported/Untitled_test animacji.glb-06e67c237a5f8f76a719327fa176d56d.scn"]
+source_file="res://Models/Latarka/latarka.glb"
+dest_files=["res://.godot/imported/latarka.glb-14cc75b5c07ac1c8300f31dea48e49cd.scn"]
 
 [params]
 
@@ -41,11 +41,11 @@ materials/extract_format=0
 materials/extract_path=""
 _subresources={
 "animations": {
-" BateriaAction": {
+"bateria": {
 "save_to_file/enabled": true,
-"save_to_file/fallback_path": "res://Animations/BateriaAction.res",
+"save_to_file/fallback_path": "res://Animations/bateria.res",
 "save_to_file/keep_custom_tracks": "",
-"save_to_file/path": "uid://cfwhofcmxm58y",
+"save_to_file/path": "uid://dpj8ebs2n5jqi",
 "settings/loop_mode": 0,
 "slice_1/end_frame": 0,
 "slice_1/loop_mode": 0,
@@ -2097,11 +2097,11 @@ _subresources={
 "slice_99/start_frame": 0,
 "slices/amount": 0
 },
-"CylinderAction": {
+"czepek": {
 "save_to_file/enabled": true,
-"save_to_file/fallback_path": "res://Animations/CylinderAction.res",
+"save_to_file/fallback_path": "res://Animations/czepek.res",
 "save_to_file/keep_custom_tracks": "",
-"save_to_file/path": "uid://nydcannc2hwk",
+"save_to_file/path": "uid://b7e1x1qp6ceat",
 "settings/loop_mode": 0,
 "slice_1/end_frame": 0,
 "slice_1/loop_mode": 0,
@@ -4153,11 +4153,11 @@ _subresources={
 "slice_99/start_frame": 0,
 "slices/amount": 0
 },
-"Cylinder_001Action": {
+"tulow": {
 "save_to_file/enabled": true,
-"save_to_file/fallback_path": "res://Animations/Cylinder_001Action.res",
+"save_to_file/fallback_path": "res://Animations/tulow.res",
 "save_to_file/keep_custom_tracks": "",
-"save_to_file/path": "uid://b6petsmo0ly1w",
+"save_to_file/path": "uid://bhi24482nb2b1",
 "settings/loop_mode": 0,
 "slice_1/end_frame": 0,
 "slice_1/loop_mode": 0,

@@ -2,20 +2,20 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b8igwbo4x0i1p"
-path.s3tc="res://.godot/imported/Untitled_test animacji_Bateria Chatgpt.png-6006e4f6773e7d89d4b13bed959c4b51.s3tc.ctex"
+uid="uid://oiky6nuk1rnd"
+path.s3tc="res://.godot/imported/trawa_514c2bbd9becf4502de10956722e2d9d.jpg-42a4750e7b1a9762acd0bcad5cdf0278.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
 }
 generator_parameters={
-"md5": "c56c29b50f855d1c1963a7bacde5f65a"
+"md5": "7fa5e530e159b8eb1351099c86335ad9"
 }
 
 [deps]
 
-source_file="res://Models/Latarka/Untitled_test animacji_Bateria Chatgpt.png"
-dest_files=["res://.godot/imported/Untitled_test animacji_Bateria Chatgpt.png-6006e4f6773e7d89d4b13bed959c4b51.s3tc.ctex"]
+source_file="res://Models/MAPA/trawa_514c2bbd9becf4502de10956722e2d9d.jpg"
+dest_files=["res://.godot/imported/trawa_514c2bbd9becf4502de10956722e2d9d.jpg-42a4750e7b1a9762acd0bcad5cdf0278.s3tc.ctex"]
 
 [params]
 

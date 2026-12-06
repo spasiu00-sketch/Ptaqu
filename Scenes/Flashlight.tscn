@@ -1,21 +1,22 @@
 [gd_scene format=3 uid="uid://5qvdsp11oe4g"]
 
-[ext_resource type="Script" uid="uid://htc0mjykytvj" path="res://Skrypts/Postać/world_pickup.gd" id="1_08r3g"]
-[ext_resource type="PackedScene" uid="uid://7lqo6cgbo8j0" path="res://Models/Latarka/Untitled_test animacji.glb" id="2_0qj7l"]
-[ext_resource type="Resource" uid="uid://cr45twhtu7b3b" path="res://Items/Latarka.tres" id="2_puv63"]
+[ext_resource type="Script" uid="uid://htc0mjykytvj" path="res://Skrypts/Postać/world_pickup.gd" id="1_bdlob"]
+[ext_resource type="PackedScene" uid="uid://dpbldcuvx3xkd" path="res://Models/Latarka/latarka.glb" id="2_puv63"]
+[ext_resource type="Resource" uid="uid://cr45twhtu7b3b" path="res://Items/Latarka.tres" id="3_puv63"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_bhunq"]
-size = Vector3(7.213867, 2.83255, 2.5782776)
+size = Vector3(0.7114258, 0.2824707, 0.265625)
 
-[node name="Latarka" type="Node3D" unique_id=1327510861]
-transform = Transform3D(0.08, 0, 0, 0, 0.08, 0, 0, 0, 0.08, 0, 0, 0)
+[node name="latarka" type="Node3D" unique_id=1697802350]
 
-[node name="StaticBody3D" type="RigidBody3D" parent="." unique_id=261979545]
-script = ExtResource("1_08r3g")
-item = ExtResource("2_puv63")
+[node name="RigidBody3D" type="RigidBody3D" parent="." unique_id=1205303668 node_paths=PackedStringArray("root_to_free")]
+script = ExtResource("1_bdlob")
+item = ExtResource("3_puv63")
+root_to_free = NodePath("latarka")
 
-[node name="Untitled_test animacji" parent="StaticBody3D" unique_id=397617511 instance=ExtResource("2_0qj7l")]
+[node name="latarka" parent="RigidBody3D" unique_id=1195649819 instance=ExtResource("2_puv63")]
+transform = Transform3D(0.1, 0, 0, 0, 0.1, 0, 0, 0, 0.1, 0, 0, 0)
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="StaticBody3D" unique_id=1752504785]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.197754, 0.08482361, 0.018936157)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="RigidBody3D" unique_id=444514179]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.30960763, 0.0003171265, 0.0039693713)
 shape = SubResource("BoxShape3D_bhunq")

@@ -2,20 +2,20 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://l1ptb3xck0pa"
-path.s3tc="res://.godot/imported/Untitled_test animacji_3787d0a1-b863-45a6-8d82-6a80fc6a1b47.png-3afea6d09f708489b079dc61e48e6c29.s3tc.ctex"
+uid="uid://cnbq843f1gvjg"
+path.s3tc="res://.godot/imported/taro_posag_marmur_baked.png-d2e10106ab904c4852defdb60d982cfc.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
 }
 generator_parameters={
-"md5": "7eca5c3356282621ac6512de5d242098"
+"md5": "8a0e4557432e5d3298db4bdca32227c8"
 }
 
 [deps]
 
-source_file="res://Models/Latarka/Untitled_test animacji_3787d0a1-b863-45a6-8d82-6a80fc6a1b47.png"
-dest_files=["res://.godot/imported/Untitled_test animacji_3787d0a1-b863-45a6-8d82-6a80fc6a1b47.png-3afea6d09f708489b079dc61e48e6c29.s3tc.ctex"]
+source_file="res://Models/MAPA/taro_posag_marmur_baked.png"
+dest_files=["res://.godot/imported/taro_posag_marmur_baked.png-d2e10106ab904c4852defdb60d982cfc.s3tc.ctex"]
 
 [params]
 

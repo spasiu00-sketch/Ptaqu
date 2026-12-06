@@ -2,8 +2,8 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://1p5e762pk04w"
-path.s3tc="res://.godot/imported/Cylinder_3787d0a1-b863-45a6-8d82-6a80fc6a1b47.png-82d70519d89ae873f9a9b71ec5a9423e.s3tc.ctex"
+uid="uid://brvw63y2yvpv7"
+path.s3tc="res://.godot/imported/latarka_3787d0a1-b863-45a6-8d82-6a80fc6a1b47.png-9bbd4d9b281dca9db7a84b2cc88f308c.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -14,8 +14,8 @@ generator_parameters={
 
 [deps]
 
-source_file="res://Models/Latarka/Cylinder_3787d0a1-b863-45a6-8d82-6a80fc6a1b47.png"
-dest_files=["res://.godot/imported/Cylinder_3787d0a1-b863-45a6-8d82-6a80fc6a1b47.png-82d70519d89ae873f9a9b71ec5a9423e.s3tc.ctex"]
+source_file="res://Models/Latarka/latarka_3787d0a1-b863-45a6-8d82-6a80fc6a1b47.png"
+dest_files=["res://.godot/imported/latarka_3787d0a1-b863-45a6-8d82-6a80fc6a1b47.png-9bbd4d9b281dca9db7a84b2cc88f308c.s3tc.ctex"]
 
 [params]
 

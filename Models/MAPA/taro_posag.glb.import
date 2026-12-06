@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://ceeltxufjnue"
-path="res://.godot/imported/posag taro.glb-1e231e0edcd881acd54c16c12e8ed78d.scn"
+uid="uid://cfm4hbp0d1ixi"
+path="res://.godot/imported/taro_posag.glb-00c74d8c3f5dc2a2abd923a22e38f71d.scn"
 
 [deps]
 
-source_file="res://Models/MAPA/posag taro.glb"
-dest_files=["res://.godot/imported/posag taro.glb-1e231e0edcd881acd54c16c12e8ed78d.scn"]
+source_file="res://Models/MAPA/taro_posag.glb"
+dest_files=["res://.godot/imported/taro_posag.glb-00c74d8c3f5dc2a2abd923a22e38f71d.scn"]
 
 [params]
 
