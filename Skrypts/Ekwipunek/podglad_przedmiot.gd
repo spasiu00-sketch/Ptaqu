@@ -1,58 +1,53 @@
 class_name PodgladPrzedmiotu
 extends CanvasLayer
-# Podgląd 3D przedmiotu z ekwipunku: model na środku ekranu, obracany myszką w dowolną stronę.
-# Model bierze z Item.scena_swiata, a jeśli puste, z kopii Item.szablon (zapamiętanej przy podniesieniu).
-# Używa własnego świata 3D (SubViewport), więc nie miesza się ze sceną gry.
-# Fizyka w tym świecie jest wyłączona, a ciała RigidBody3D zamrożone, żeby model nie spadał.
-#
-# LPM (przeciągnij) = obracanie, kółko = zoom, R = reset widoku, PPM / Esc / Tab = zamknij
+## 3D Inventory Item Inspector (SubViewport orbit viewer).
+## LMB drag = rotate, Wheel = zoom, R = reset view, RMB / Esc / Tab = close.
 
 signal zamknieto
 
-const DYSTANS_KAMERY := 2.4
-const ROZMIAR_MODELU := 1.0      # największy wymiar modelu po przeskalowaniu (jednostki)
+const CAMERA_DISTANCE := 2.4
+const TARGET_MODEL_SIZE := 1.0
 const MIN_ZOOM := 0.5
 const MAX_ZOOM := 3.0
-const CZULOSC := 0.008           # rad na piksel ruchu myszy
-const BEZWLADNOSC := 3.0         # im większe, tym szybciej model przestaje się kręcić po puszczeniu
-const PODPOWIEDZ := "LPM (przeciągnij) — obracaj      KÓŁKO — przybliż      R — reset      PPM / ESC — zamknij"
+const ROTATE_SENSITIVITY := 0.008
+const INERTIA_DAMPING := 3.0
+const CONTROLS_HINT := "LMB (drag) — rotate      WHEEL — zoom      R — reset      RMB / ESC — close"
 
 var otwarty: bool = false
 
 var _root: Control
-var _kontener: SubViewportContainer
-var _vp: SubViewport
-var _kamera: Camera3D
+var _viewport_container: SubViewportContainer
+var _viewport: SubViewport
+var _camera: Camera3D
 var _pivot: Node3D
 var _model: Node3D
-var _lapacz: Control
-var _margines: MarginContainer
-var _nazwa: Label
-var _podpowiedz: Label
+var _input_catcher: Control
+var _margin: MarginContainer
+var _name_label: Label
+var _hint_label: Label
 var _font: Font
 
-var _drag: bool = false
-var _ruch: Vector2 = Vector2.ZERO
-var _predkosc: Vector2 = Vector2.ZERO
+var _dragging: bool = false
+var _mouse_delta: Vector2 = Vector2.ZERO
+var _spin_velocity: Vector2 = Vector2.ZERO
 var _zoom: float = 1.0
-var _cel_zoom: float = 1.0
+var _target_zoom: float = 1.0
 
 
 func _ready() -> void:
-	layer = 4   # nad ekwipunkiem (3), pod jumpscare (100+)
+	layer = 4
 	visible = false
 	set_process(false)
-	_zbuduj()
-	_uklad()
-	get_viewport().size_changed.connect(_uklad)
+	_build_ui()
+	_layout()
+	get_viewport().size_changed.connect(_layout)
 
 
-# ---------- Budowa ----------
+# ---------- UI & Isolated 3D World Setup ----------
 
-func _zbuduj() -> void:
+func _build_ui() -> void:
 	var f := SystemFont.new()
-	f.font_names = PackedStringArray(
-		["Georgia", "Palatino Linotype", "Times New Roman", "DejaVu Serif", "serif"])
+	f.font_names = PackedStringArray(["Georgia", "Palatino Linotype", "Times New Roman", "DejaVu Serif", "serif"])
 	f.font_weight = 600
 	_font = f
 
@@ -61,134 +56,130 @@ func _zbuduj() -> void:
 	_root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(_root)
 
-	var tlo := ColorRect.new()
-	tlo.color = Color(0.0, 0.0, 0.0, 0.88)
-	tlo.set_anchors_preset(Control.PRESET_FULL_RECT)
-	tlo.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(tlo)
+	var backdrop := ColorRect.new()
+	backdrop.color = Color(0.0, 0.0, 0.0, 0.88)
+	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(backdrop)
 
-	# własny świat 3D z przezroczystym tłem
-	_kontener = SubViewportContainer.new()
-	_kontener.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_kontener.stretch = true
-	_kontener.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(_kontener)
+	_viewport_container = SubViewportContainer.new()
+	_viewport_container.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_viewport_container.stretch = true
+	_viewport_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_viewport_container)
 
-	_vp = SubViewport.new()
-	_vp.transparent_bg = true
-	_vp.own_world_3d = true
-	_vp.msaa_3d = Viewport.MSAA_4X
-	_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	var swiat := World3D.new()
+	_viewport = SubViewport.new()
+	_viewport.transparent_bg = true
+	_viewport.own_world_3d = true
+	_viewport.msaa_3d = Viewport.MSAA_4X
+	_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+
+	var world := World3D.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_CLEAR_COLOR
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.55, 0.55, 0.62)
 	env.ambient_light_energy = 0.8
-	swiat.environment = env
-	_vp.world_3d = swiat
-	_kontener.add_child(_vp)
+	world.environment = env
+	_viewport.world_3d = world
+	_viewport_container.add_child(_viewport)
 
-	# w podglądzie nic nie ma prawa się poruszać pod wpływem fizyki
-	PhysicsServer3D.space_set_active(swiat.space, false)
+	PhysicsServer3D.space_set_active(world.space, false)
 
-	_kamera = Camera3D.new()
-	_kamera.fov = 35.0
-	_kamera.position = Vector3(0.0, 0.0, DYSTANS_KAMERY)
-	_vp.add_child(_kamera)
-	_kamera.current = true
+	_camera = Camera3D.new()
+	_camera.fov = 35.0
+	_camera.position = Vector3(0.0, 0.0, CAMERA_DISTANCE)
+	_viewport.add_child(_camera)
+	_camera.current = true
 
-	var glowne := DirectionalLight3D.new()
-	glowne.rotation_degrees = Vector3(-40.0, -35.0, 0.0)
-	glowne.light_energy = 1.3
-	_vp.add_child(glowne)
+	var key_light := DirectionalLight3D.new()
+	key_light.rotation_degrees = Vector3(-40.0, -35.0, 0.0)
+	key_light.light_energy = 1.3
+	_viewport.add_child(key_light)
 
-	var pomocnicze := DirectionalLight3D.new()
-	pomocnicze.rotation_degrees = Vector3(25.0, 145.0, 0.0)
-	pomocnicze.light_energy = 0.5
-	_vp.add_child(pomocnicze)
+	var fill_light := DirectionalLight3D.new()
+	fill_light.rotation_degrees = Vector3(25.0, 145.0, 0.0)
+	fill_light.light_energy = 0.5
+	_viewport.add_child(fill_light)
 
 	_pivot = Node3D.new()
-	_vp.add_child(_pivot)
+	_viewport.add_child(_pivot)
 
-	# warstwa łapiąca mysz (nad widokiem 3D)
-	_lapacz = Control.new()
-	_lapacz.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_lapacz.mouse_filter = Control.MOUSE_FILTER_STOP
-	_lapacz.mouse_default_cursor_shape = Control.CURSOR_DRAG
-	_lapacz.gui_input.connect(_on_gui_input)
-	_root.add_child(_lapacz)
+	_input_catcher = Control.new()
+	_input_catcher.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_input_catcher.mouse_filter = Control.MOUSE_FILTER_STOP
+	_input_catcher.mouse_default_cursor_shape = Control.CURSOR_DRAG
+	_input_catcher.gui_input.connect(_on_gui_input)
+	_root.add_child(_input_catcher)
 
-	# napisy
-	_margines = MarginContainer.new()
-	_margines.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_margines.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(_margines)
+	_margin = MarginContainer.new()
+	_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_margin)
 
 	var box := VBoxContainer.new()
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_margines.add_child(box)
+	_margin.add_child(box)
 
-	_nazwa = _zrob_etykiete(Color(0.82, 0.14, 0.11))
-	box.add_child(_nazwa)
+	_name_label = _make_label(Color(0.82, 0.14, 0.11))
+	box.add_child(_name_label)
 
-	var odstep := Control.new()
-	odstep.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	odstep.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	box.add_child(odstep)
+	var spacer := Control.new()
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_child(spacer)
 
-	_podpowiedz = _zrob_etykiete(Color(0.52, 0.47, 0.43))
-	_podpowiedz.text = PODPOWIEDZ
-	box.add_child(_podpowiedz)
-
-
-func _zrob_etykiete(kolor: Color) -> Label:
-	var l := Label.new()
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	l.add_theme_font_override("font", _font)
-	l.add_theme_color_override("font_color", kolor)
-	l.add_theme_color_override("font_outline_color", Color.BLACK)
-	l.add_theme_constant_override("outline_size", 6)
-	return l
+	_hint_label = _make_label(Color(0.52, 0.47, 0.43))
+	_hint_label.text = CONTROLS_HINT
+	box.add_child(_hint_label)
 
 
-func _uklad() -> void:
+func _make_label(color: Color) -> Label:
+	var lbl := Label.new()
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.add_theme_font_override("font", _font)
+	lbl.add_theme_color_override("font_color", color)
+	lbl.add_theme_color_override("font_outline_color", Color.BLACK)
+	lbl.add_theme_constant_override("outline_size", 6)
+	return lbl
+
+
+func _layout() -> void:
 	if _root == null:
 		return
 	var h := get_viewport().get_visible_rect().size.y
-	var m := int(h * 0.05)
-	for strona in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		_margines.add_theme_constant_override(strona, m)
-	_nazwa.add_theme_font_size_override("font_size", clampi(int(h * 0.05), 20, 56))
-	_podpowiedz.add_theme_font_size_override("font_size", clampi(int(h * 0.026), 12, 26))
+	var pad := int(h * 0.05)
+	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		_margin.add_theme_constant_override(side, pad)
+	_name_label.add_theme_font_size_override("font_size", clampi(int(h * 0.05), 20, 56))
+	_hint_label.add_theme_font_size_override("font_size", clampi(int(h * 0.026), 12, 26))
 
 
-# ---------- Otwieranie / zamykanie ----------
+# ---------- Open / Close ----------
 
-# Zwraca false, gdy przedmiot nie ma modelu 3D
 func pokaz(item: Item) -> bool:
 	if item == null:
 		return false
-	var model := _zrob_model(item)
+	var model := _build_preview_model(item)
 	if model == null:
-		push_warning("Podgląd: '%s' nie ma modelu (ustaw 'Scena Swiata' w Item albo najpierw podnieś przedmiot z ziemi)" % item.nazwa)
+		push_warning("PodgladPrzedmiotu: '%s' has no 3D scene or cached template." % item.nazwa)
 		return false
 
-	_wyczysc()
+	_clear_model()
 	_model = model
 	_pivot.add_child(_model)
-	_wysrodkuj()
-	_reset_widoku()
+	_center_and_scale_model()
+	_reset_view()
 
-	_nazwa.text = item.nazwa
-	_drag = false
-	_ruch = Vector2.ZERO
-	_predkosc = Vector2.ZERO
+	_name_label.text = item.nazwa
+	_dragging = false
+	_mouse_delta = Vector2.ZERO
+	_spin_velocity = Vector2.ZERO
 
 	otwarty = true
 	visible = true
-	_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	set_process(true)
 	return true
 
@@ -198,147 +189,132 @@ func zamknij() -> void:
 		return
 	otwarty = false
 	visible = false
-	_drag = false
+	_dragging = false
 	set_process(false)
-	_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	_wyczysc()
+	_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_clear_model()
 	zamknieto.emit()
 
 
-func _wyczysc() -> void:
+func _clear_model() -> void:
 	if _model != null and is_instance_valid(_model):
 		_pivot.remove_child(_model)
 		_model.queue_free()
 	_model = null
 
 
-func _reset_widoku() -> void:
+func _reset_view() -> void:
 	_pivot.basis = Basis.from_euler(Vector3(0.35, -0.6, 0.0))
-	_predkosc = Vector2.ZERO
-	_cel_zoom = 1.0
+	_spin_velocity = Vector2.ZERO
+	_target_zoom = 1.0
 	_zoom = 1.0
 
 
-# ---------- Model ----------
+# ---------- Model Sanitization & Framing ----------
 
-func _zrob_model(item: Item) -> Node3D:
-	var zrodlo: Node3D = null
-	if item.scena_swiata != null:
-		zrodlo = item.scena_swiata.instantiate() as Node3D
-	elif item.szablon != null and is_instance_valid(item.szablon):
-		zrodlo = item.szablon.duplicate() as Node3D
-	if zrodlo == null:
+func _build_preview_model(item: Item) -> Node3D:
+	var source := item.instantiate_world_scene()
+	if source == null:
 		return null
-	_oczysc(zrodlo)
-	_zamroz(zrodlo)
-	zrodlo.transform = Transform3D.IDENTITY
-	return zrodlo
+	_strip_non_visual_nodes(source)
+	_freeze_physics(source)
+	source.transform = Transform3D.IDENTITY
+	return source
 
 
-# Zostawia same wizualia: bez skryptów, kolizji, świateł i dźwięków
-func _oczysc(wezel: Node) -> void:
-	for dziecko in wezel.get_children():
-		if dziecko is CollisionShape3D or dziecko is CollisionPolygon3D \
-				or dziecko is Light3D or dziecko is AudioStreamPlayer3D:
-			wezel.remove_child(dziecko)
-			dziecko.free()
+func _strip_non_visual_nodes(node: Node) -> void:
+	for child in node.get_children():
+		if child is CollisionShape3D or child is CollisionPolygon3D \
+				or child is Light3D or child is AudioStreamPlayer3D:
+			node.remove_child(child)
+			child.free()
 		else:
-			_oczysc(dziecko)
-	wezel.set_script(null)
+			_strip_non_visual_nodes(child)
+	node.set_script(null)
 
 
-# Ciała fizyczne (np. RigidBody3D jako korzeń przedmiotu) nie mogą spadać ani ruszać się same,
-# bo fizyka nadpisywałaby pozycję ustawioną przez _wysrodkuj() i model uciekałby z ekranu.
-func _zamroz(wezel: Node) -> void:
-	if wezel is RigidBody3D:
-		var r := wezel as RigidBody3D
-		r.gravity_scale = 0.0
-		r.linear_velocity = Vector3.ZERO
-		r.angular_velocity = Vector3.ZERO
-		r.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
-		r.freeze = true
-	if wezel is CollisionObject3D:
-		var c := wezel as CollisionObject3D
-		c.collision_layer = 0
-		c.collision_mask = 0
-	for dziecko in wezel.get_children():
-		_zamroz(dziecko)
+func _freeze_physics(node: Node) -> void:
+	if node is RigidBody3D:
+		var rb := node as RigidBody3D
+		rb.gravity_scale = 0.0
+		rb.linear_velocity = Vector3.ZERO
+		rb.angular_velocity = Vector3.ZERO
+		rb.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
+		rb.freeze = true
+	if node is CollisionObject3D:
+		var col := node as CollisionObject3D
+		col.collision_layer = 0
+		col.collision_mask = 0
+	for child in node.get_children():
+		_freeze_physics(child)
 
 
-# Skaluje model do ROZMIAR_MODELU i ustawia jego środek w punkcie obrotu.
-# Obrys liczony względem pivota (nie świata), więc obrót z poprzedniego oglądania nie psuje wyniku.
-func _wysrodkuj() -> void:
-	var meshe: Array = _model.find_children("*", "GeometryInstance3D", true, false)
+func _center_and_scale_model() -> void:
+	var meshes: Array = _model.find_children("*", "GeometryInstance3D", true, false)
 	if _model is GeometryInstance3D:
-		meshe.append(_model)
+		meshes.append(_model)
 
-	var do_pivota := _pivot.global_transform.affine_inverse()
-	var ma := false
-	var obrys := AABB()
-	for m in meshe:
-		var g := m as GeometryInstance3D
-		var a := g.get_aabb()
-		var t := do_pivota * g.global_transform
+	var to_pivot := _pivot.global_transform.affine_inverse()
+	var has_bounds := false
+	var bounds := AABB()
+	for m in meshes:
+		var geom := m as GeometryInstance3D
+		var aabb := geom.get_aabb()
+		var xform := to_pivot * geom.global_transform
 		for i in 8:
-			var p := t * a.get_endpoint(i)
-			if not ma:
-				obrys = AABB(p, Vector3.ZERO)
-				ma = true
-			else:
-				obrys = obrys.expand(p)
-	if not ma:
+			var pt := xform * aabb.get_endpoint(i)
+			bounds = AABB(pt, Vector3.ZERO) if not has_bounds else bounds.expand(pt)
+			has_bounds = true
+	if not has_bounds:
 		return
 
-	var najwiekszy := maxf(obrys.size.x, maxf(obrys.size.y, obrys.size.z))
-	var s := ROZMIAR_MODELU / maxf(najwiekszy, 0.0001)
-	_model.scale = Vector3.ONE * s
-	_model.position = -obrys.get_center() * s
+	var max_dim := maxf(bounds.size.x, maxf(bounds.size.y, bounds.size.z))
+	var scale_factor := TARGET_MODEL_SIZE / maxf(max_dim, 0.0001)
+	_model.scale = Vector3.ONE * scale_factor
+	_model.position = -bounds.get_center() * scale_factor
 
 
-# ---------- Wejście ----------
+# ---------- Input & Orbit Loop ----------
 
 func _input(event: InputEvent) -> void:
 	if not otwarty:
 		return
-	# Esc / Tab zamykają tylko podgląd (ekwipunek zostaje otwarty)
 	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("inventory"):
 		zamknij()
 		get_viewport().set_input_as_handled()
-	elif event is InputEventKey and event.pressed and not event.echo \
-			and event.physical_keycode == KEY_R:
-		_reset_widoku()
+	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_R:
+		_reset_view()
 
 
 func _on_gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		match event.button_index:
 			MOUSE_BUTTON_LEFT:
-				_drag = event.pressed
+				_dragging = event.pressed
 			MOUSE_BUTTON_WHEEL_UP:
 				if event.pressed:
-					_cel_zoom = clampf(_cel_zoom * 1.1, MIN_ZOOM, MAX_ZOOM)
+					_target_zoom = clampf(_target_zoom * 1.1, MIN_ZOOM, MAX_ZOOM)
 			MOUSE_BUTTON_WHEEL_DOWN:
 				if event.pressed:
-					_cel_zoom = clampf(_cel_zoom / 1.1, MIN_ZOOM, MAX_ZOOM)
+					_target_zoom = clampf(_target_zoom / 1.1, MIN_ZOOM, MAX_ZOOM)
 			MOUSE_BUTTON_RIGHT:
 				if event.pressed:
 					zamknij()
-	elif event is InputEventMouseMotion and _drag:
-		_ruch += event.relative
+	elif event is InputEventMouseMotion and _dragging:
+		_mouse_delta += event.relative
 
 
 func _process(delta: float) -> void:
-	# obrót wokół osi ekranu (pełna swoboda, bez blokady góra/dół) + bezwładność po puszczeniu
-	var d := _ruch * CZULOSC
-	_ruch = Vector2.ZERO
-	if _drag:
-		_predkosc = d / maxf(delta, 0.001)
+	var rot_delta := _mouse_delta * ROTATE_SENSITIVITY
+	_mouse_delta = Vector2.ZERO
+	if _dragging:
+		_spin_velocity = rot_delta / maxf(delta, 0.001)
 	else:
-		_predkosc = _predkosc.lerp(Vector2.ZERO, 1.0 - exp(-BEZWLADNOSC * delta))
-		d = _predkosc * delta
+		_spin_velocity = _spin_velocity.lerp(Vector2.ZERO, 1.0 - exp(-INERTIA_DAMPING * delta))
+		rot_delta = _spin_velocity * delta
 
-	if d != Vector2.ZERO:
-		_pivot.basis = (Basis(Vector3.UP, d.x) * Basis(Vector3.RIGHT, d.y) * _pivot.basis).orthonormalized()
+	if rot_delta != Vector2.ZERO:
+		_pivot.basis = (Basis(Vector3.UP, rot_delta.x) * Basis(Vector3.RIGHT, rot_delta.y) * _pivot.basis).orthonormalized()
 
-	_zoom = lerpf(_zoom, _cel_zoom, 1.0 - exp(-12.0 * delta))
-	_kamera.position.z = DYSTANS_KAMERY / _zoom
+	_zoom = lerpf(_zoom, _target_zoom, 1.0 - exp(-12.0 * delta))
+	_camera.position.z = CAMERA_DISTANCE / _zoom

@@ -1,13 +1,12 @@
 class_name Gracz
-extends CharacterBody3D
+extends Entity3D
 
 signal health_changed(current: float, maximum: float)
 signal died
 
-const MAX_LOOK_ANGLE := deg_to_rad(89)
+const MAX_LOOK_ANGLE := deg_to_rad(89.0)
 const MIN_MOVE_SPEED := 0.5
 const CAPSULE_MIN_MARGIN := 0.01
-
 const SOUND_SILENT_DB := -60.0
 
 const HERO_ANIMS := {
@@ -57,31 +56,28 @@ const INPUT_KEYS := {
 	"inventory": KEY_TAB,
 }
 
-@export_group("Ruch")
+@export_group("Movement")
 @export var acceleration: float = 60.0
 @export var deceleration: float = 80.0
-@export var walk_speed: float = 4.0                 # chód (Łowca goni z predkosc_poscigu 4.6)
+@export var walk_speed: float = 4.0
 @export var sprint_speed: float = 7.0
-@export var jump_velocity: float = 4.5              # ok. 1 m w górę przy grawitacji 9.8
+@export var jump_velocity: float = 4.5
 
-@export_group("Kamera")
+@export_group("Camera")
 @export_range(0.0002, 0.01, 0.0001) var mouse_sensitivity: float = 0.002
-@export var invert_y: bool = false                  # true = mysz w górę patrzy w dół
+@export var invert_y: bool = false
 
-@export_group("Head bob")
-@export var head_bob_freq: float = 1.8              # częstotliwość kołysania
-@export var head_bob_amount_x: float = 0.015        # wychylenie na boki (m)
-@export var head_bob_amount_y: float = 0.012        # wychylenie w pionie (m) - mniejsze = spokojniejszy horyzont
+@export_group("Head Bob")
+@export var head_bob_freq: float = 1.8
+@export var head_bob_amount_x: float = 0.015
+@export var head_bob_amount_y: float = 0.012
 @export_range(0.5, 4.0, 0.1) var head_bob_sprint_multiplier: float = 1.2
 @export_range(0.0, 1.0, 0.05) var head_bob_crouch_multiplier: float = 0.5
-@export var head_bob_roll: float = 0.025            # przechył głowy (rad)
+@export var head_bob_roll: float = 0.025
 @export_range(0.5, 4.0, 0.1) var head_bob_sprint_roll_multiplier: float = 1.8
-@export var head_bob_smooth: float = 10.0           # jak szybko kołysanie dogania cel
-@export var head_bob_speed_factor: float = 1.6      # kołysanie szybsze przy szybszym chodzie
-@export var idle_breath_amount: float = 0.002       # oddychanie w miejscu (m)
-@export var idle_breath_speed: float = 1.5
+@export var head_bob_smooth: float = 10.0
 
-@export_group("Wytrzymałość")
+@export_group("Stamina & Fatigue")
 @export var stamina_enabled: bool = true
 @export var sprint_duration: float = 8.0
 @export var stamina_regen_time: float = 12.0
@@ -90,19 +86,19 @@ const INPUT_KEYS := {
 @export var fatigue_sway_amount: float = 0.05
 @export var fatigue_roll_amount: float = 0.06
 @export_range(0.0, 1.0, 0.05) var fatigue_blur_amount: float = 1.0
-@export_range(0.0, 8.0, 0.1) var fatigue_blur_lod: float = 3.5        # rozmycie przy pełnym zmęczeniu
-@export_range(0.0, 1.0, 0.05) var fatigue_blur_vignette: float = 0.6   # winieta przy pełnym zmęczeniu
+@export_range(0.0, 8.0, 0.1) var fatigue_blur_lod: float = 3.5
+@export_range(0.0, 1.0, 0.05) var fatigue_blur_vignette: float = 0.6
 @export var exhausted_rest_time: float = 5.0
 
-@export_group("Życie")
+@export_group("Health")
 @export var max_health: float = 100.0
 @export var regen_enabled: bool = true
 @export var regen_delay: float = 8.0
 @export var regen_speed: float = 1.5
 @export_range(1.0, 100.0, 1.0) var darken_below_percent: float = 70.0
-@export var debug_health_keys: bool = true   # F3 / F4, działa tylko w buildzie debug
+@export var debug_health_keys: bool = true
 
-@export_group("Życie - oddech i kaszel")
+@export_group("Health Audio")
 @export var low_health_breath_sound: AudioStream
 @export var low_health_breath_min_db: float = -35.0
 @export var low_health_breath_max_db: float = 0.0
@@ -115,26 +111,21 @@ const INPUT_KEYS := {
 @export var cough_interval_min: float = 3.0
 @export var cough_volume_db: float = -3.0
 
-@export_group("Kucanie")
+@export_group("Crouch")
 @export var crouch_toggle: bool = false
 @export var crouch_speed: float = 2.0
 @export_range(0.3, 0.9, 0.01) var crouch_height_ratio: float = 0.6
 @export var crouch_transition_speed: float = 10.0
 @export var crouch_footstep_db: float = -8.0
 
-@export_group("Kroki")
-@export var footstep_sounds: Array[AudioStream] = []
-@export var step_distance: float = 2.0
-@export var footstep_volume_db: float = 0.0
+@export_group("Footstep Surfaces")
 @export var debug_footsteps: bool = false
-
-@export_group("Kroki - powierzchnie")
 @export var powierzchnie: Array[PowierzchniaKrokow] = []
-@export var terrain: Node3D                          # węzeł Terrain3D; puste = znajdzie sam
-@export_range(0.0, 1.0, 0.05) var teren_prog_mieszania: float = 0.5   # powyżej tej wartości liczy się tekstura "overlay"
-@export var teren_tolerancja_wysokosci: float = 0.35 # jak blisko terenu musi być podłoże, żeby uznać je za teren
+@export var terrain: Node3D
+@export_range(0.0, 1.0, 0.05) var teren_prog_mieszania: float = 0.5
+@export var teren_tolerancja_wysokosci: float = 0.35
 
-@export_group("Sprint - sapanie")
+@export_group("Sprint Audio")
 @export var breath_sound: AudioStream
 @export var breath_volume_db: float = -4.0
 @export var breath_min_volume_db: float = -46.0
@@ -142,8 +133,6 @@ const INPUT_KEYS := {
 @export var breath_pitch_max: float = 1.3
 @export var breath_start_delay: float = 0.0
 @export var breath_recovery_time: float = 4.0
-
-@export_group("Sprint - bicie serca")
 @export var heartbeat_sound: AudioStream
 @export var heartbeat_volume_db: float = -2.0
 @export var heartbeat_min_volume_db: float = -40.0
@@ -151,76 +140,55 @@ const INPUT_KEYS := {
 @export var heartbeat_pitch_max: float = 1.3
 @export var heartbeat_start_delay: float = 0.0
 @export var heartbeat_recovery_time: float = 6.0
-
-@export_group("Sprint - dźwięk ogólne")
 @export var sound_fade_time: float = 0.5
 @export var debug_sprint_audio: bool = false
 
-@export_group("Latarka w ręku")
-@export var bob_amount: float = 0.012
-@export var sway_amount: float = 0.0015
-@export var sway_max: float = 0.12
-@export var sway_smooth: float = 10.0
-@export var start_with_flashlight: bool = false
-@export var held_root_name: String = "Cofanie"
-@export var held_model_name: String = "Untitled_test animacji"
-
-@export_group("Animacje postaci")
+@export_group("Animations")
 @export var anim_player: AnimationPlayer
-@export var anim_folder: String = "res://Animations/"   # wielkość liter ma znaczenie przy eksporcie (Linux/Steam Deck)
+@export var anim_folder: String = "res://Animations/"
 @export var anim_blend: float = 0.2
 @export var sprint_anim_speed: float = 1.4
 @export var anim_transition_speed: float = 1.0
 @export var anim_spam_speed: float = 3.0
 @export var debug_animations: bool = false
 
-@export_group("Skok")
+@export_group("Jump & Landing")
 @export_range(0.0, 1.0, 0.05) var jump_launch_ratio: float = 1.0
 @export var jump_blocks_movement: bool = true
-
-@export_group("Lądowanie")
-@export var landing_dip_per_speed: float = 0.014    # zanurzenie kamery na 1 m/s upadku (m)
-@export var landing_dip_max: float = 0.16           # maksymalne zanurzenie kamery (m); 0 = bez zanurzania
-@export var landing_dip_recovery: float = 11.0      # szybkość powrotu kamery (1/s)
-@export var landing_min_speed: float = 1.5          # łagodniejsze lądowanie = brak dźwięku (m/s)
-@export var landing_sounds: Array[AudioStream] = [] # puste = bierze dźwięk kroku z powierzchni, niżej i głośniej
+@export var landing_dip_per_speed: float = 0.014
+@export var landing_dip_max: float = 0.16
+@export var landing_dip_recovery: float = 11.0
+@export var landing_min_speed: float = 1.5
+@export var landing_sounds: Array[AudioStream] = []
 @export var landing_volume_db: float = -1.0
-@export var landing_pitch: float = 0.8              # niżej niż krok = brzmi jak ciężkie wylądowanie
+@export var landing_pitch: float = 0.8
 @export var debug_landing: bool = false
 
-@export_group("Czerwone oczy")
+@export_group("Hallucinations")
 @export var oczy_wlaczone: bool = true
 @export var oczy_min_przerwa: float = 25.0
 @export var oczy_max_przerwa: float = 70.0
 @export var oczy_klawisz_testowy: Key = KEY_F5
-@export_group("Fizyka")
-@export var sila_pchania: float = 2.0
-
-var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 @onready var camera: Camera3D = $Camera3D
 var camera_base_pos: Vector3 = Vector3.ZERO
 
-var footstep_player: AudioStreamPlayer = null
-var landing_player: AudioStreamPlayer = null
-var _teren_szukany: bool = false
-var _ostatni_id_tekstury: int = -1
-var breath_player: AudioStreamPlayer = null
-var heart_player: AudioStreamPlayer = null
+var hand: RekaPrzedmiotow = null
 var interact_ray: RayCast3D = null
-var flashlight: Flashlight = null
-var held_flashlight: Node3D = null
-var held_root: Node3D = null
 var prompt_label: Label
 var inventory_ui = null
 var oczy = null
 
+var footstep_player: AudioStreamPlayer = null
+var landing_player: AudioStreamPlayer = null
+var breath_player: AudioStreamPlayer = null
+var heart_player: AudioStreamPlayer = null
+
+# External state flags & offsets
 var kontrola_zablokowana: bool = false
 var kamera_zablokowana: bool = false
-
-# Używane przez inne skrypty (jumpscare.gd, cien_gracza.gd):
-var shake_offset: Vector2 = Vector2.ZERO          # chwilowy wstrząs kamery (h_offset / v_offset)
-var camera_extra_offset: Vector3 = Vector3.ZERO   # dodatkowe przesunięcie kamery (lokalnie)
+var shake_offset: Vector2 = Vector2.ZERO
+var camera_extra_offset: Vector3 = Vector3.ZERO
 
 var health: float = 100.0
 var health_overlay = null
@@ -240,19 +208,20 @@ var _fatigue_blur_mat: ShaderMaterial = null
 var _fatigue_blur_rect: ColorRect = null
 var _fatigue_blur_copy: BackBufferCopy = null
 
+# Read via .get() by Lowca & RekaPrzedmiotow
 var _h_speed: float = 0.0
 var _moving: bool = false
 var _sprinting: bool = false
-var step_progress: float = 0.0
+var _crouching: bool = false
 
-var _land_offset: float = 0.0      # zanurzenie kamery po lądowaniu (ujemne = w dół)
-var _byl_w_powietrzu: bool = false
-
+var _terrain_searched: bool = false
+var _last_texture_id: int = -1
+var _land_offset: float = 0.0
+var _was_airborne: bool = false
 var _sprint_time: float = 0.0
 var _breath_left: float = 0.0
 var _heart_left: float = 0.0
 
-var _crouching: bool = false
 var _crouch_input: bool = false
 var _col: CollisionShape3D = null
 var _stand_h: float = 1.8
@@ -267,31 +236,23 @@ var _jumped: bool = false
 var _jump_pending: bool = false
 var _jump_wait: float = 0.0
 
-var bob_czas := 0.0
+var _bob_time_cam: float = 0.0
 var _head_bob_offset := Vector3.ZERO
 var _head_bob_roll: float = 0.0
 var _applied_extra := Vector3.ZERO
 
-var held_base_pos := Vector3.ZERO
-var held_base_rot := Vector3.ZERO
-var bob_time: float = 0.0
-var _breath_time: float = 0.0
-var bob_current := Vector3.ZERO
-var sway_current := Vector3.ZERO
-var mouse_input := Vector2.ZERO
 
-
-func _ready() -> void:
+func _on_entity_ready() -> void:
+	if push_force <= 0.0:
+		push_force = 2.0
+	world_collision_mask = collision_mask
 	camera_base_pos = camera.position
 	set_process(false)
+
 	_setup_input_actions()
-	_setup_footstep_player()
-	_setup_landing_player()
-	_setup_sprint_audio()
+	_setup_audio_players()
 	_create_prompt_label()
 	_find_nodes()
-	_setup_flashlight()
-	_setup_held_item()
 	_setup_crouch()
 	_setup_animations()
 	_setup_inventory()
@@ -307,48 +268,21 @@ func _find_nodes() -> void:
 	if interact_ray:
 		interact_ray.add_exception(self)
 	else:
-		push_warning("Brak węzła InteractRay (RayCast3D) pod Camera3D")
+		push_warning("Missing InteractRay (RayCast3D) under Camera3D")
 
-	for light in find_children("*", "SpotLight3D", true, false):
-		if light is Flashlight:
-			flashlight = light
-			break
-
-	held_flashlight = _find_first_node([held_model_name, "HeldFlashlight"])
-	if held_flashlight == null:
-		held_flashlight = flashlight
-
-	held_root = _find_first_node([held_root_name])
-	if held_root == null:
-		held_root = held_flashlight
+	var hands := find_children("*", "RekaPrzedmiotow", true, false)
+	if not hands.is_empty():
+		hand = hands[0] as RekaPrzedmiotow
+	if hand == null:
+		for child in camera.get_children():
+			if child is RekaPrzedmiotow:
+				hand = child as RekaPrzedmiotow
+				break
 
 
-func _find_first_node(node_names: Array[String]) -> Node3D:
-	for node_name in node_names:
-		var found := find_child(node_name, true, false) as Node3D
-		if found:
-			return found
-	return null
-
-
-func _setup_flashlight() -> void:
-	if flashlight == null:
-		push_warning("Nie znaleziono węzła ze skryptem Flashlight pod Camera3D")
-		return
-	flashlight.unlocked = start_with_flashlight
-	if not start_with_flashlight:
-		flashlight._set_light(false)
-
-
-func _setup_held_item() -> void:
-	if held_root == null or held_flashlight == null:
-		push_warning("Brak latarki w ręku (Cofanie / model / HeldFlashlight)")
-		return
-	held_base_pos = held_flashlight.position
-	held_base_rot = held_flashlight.rotation
-	_disable_collisions(held_root)
-	held_root.visible = start_with_flashlight and flashlight != null
-	set_process(held_root.visible)
+## Generic light source query for Lowca & Poczytalnosc (works for flashlight, lighter, flare, etc.)
+func get_active_light_source() -> HeldItem:
+	return get_tree().get_first_node_in_group("player_light_sources") as HeldItem
 
 
 func _setup_inventory() -> void:
@@ -369,11 +303,12 @@ func _setup_oczy() -> void:
 	add_child(oczy)
 
 
+# ---------- Animations ----------
+
 func _setup_animations() -> void:
 	if anim_player == null:
 		anim_player = find_child("AnimationPlayer2", true, false) as AnimationPlayer
 	if anim_player == null:
-		push_warning("Brak AnimationPlayera modelu bohatera - przypisz 'Anim Player' w Inspektorze gracza (grupa Animacje postaci)")
 		return
 
 	var lib := AnimationLibrary.new()
@@ -381,7 +316,7 @@ func _setup_animations() -> void:
 		var path: String = anim_folder.path_join(str(HERO_ANIMS[key]) + ".res")
 		var anim := load(path) as Animation
 		if anim == null:
-			push_warning("Nie wczytano animacji: " + path)
+			push_warning("Failed to load animation: " + path)
 			continue
 		anim.loop_mode = Animation.LOOP_LINEAR if key in HERO_ANIMS_LOOPED else Animation.LOOP_NONE
 		lib.add_animation(key, anim)
@@ -396,12 +331,9 @@ func _play_anim(key: String) -> void:
 	if key == _anim_current:
 		return
 	var full := HERO_LIB + "/" + key
-	if not anim_player.has_animation(full):
-		return
-	_anim_current = key
-	anim_player.play(full, anim_blend)
-	if debug_animations:
-		print("animacja: ", full)
+	if anim_player.has_animation(full):
+		_anim_current = key
+		anim_player.play(full, anim_blend)
 
 
 func _start_transition(down: bool) -> void:
@@ -419,8 +351,6 @@ func _start_transition(down: bool) -> void:
 	anim_player.speed_scale = 1.0
 	anim_player.play(full, 0.0 if spam else anim_blend, -speed if down else speed)
 	anim_player.seek(pos, true)
-	if debug_animations:
-		print("przejście: ", _transition, " (spam: ", spam, ", tempo: ", speed, ")")
 
 
 func _transition_done() -> bool:
@@ -450,7 +380,7 @@ func _update_animation() -> void:
 		_play_anim("jump")
 		return
 
-	var key: String
+	var key := "idle"
 	var speed := 1.0
 	if _crouching:
 		key = "crouch_walk" if _moving else "crouch_idle"
@@ -458,18 +388,18 @@ func _update_animation() -> void:
 		key = "walk"
 		if _sprinting:
 			speed = sprint_anim_speed
-	else:
-		key = "idle"
 
 	anim_player.speed_scale = speed
 	_play_anim(key)
 
 
+# ---------- Stamina & Fatigue ----------
+
 func _setup_fatigue_blur() -> void:
-	var warstwa := CanvasLayer.new()
-	warstwa.name = "FatigueBlurLayer"
-	warstwa.layer = 1
-	add_child(warstwa)
+	var layer := CanvasLayer.new()
+	layer.name = "FatigueBlurLayer"
+	layer.layer = 1
+	add_child(layer)
 
 	var shader := Shader.new()
 	shader.code = FATIGUE_BLUR_SHADER
@@ -481,14 +411,14 @@ func _setup_fatigue_blur() -> void:
 	_fatigue_blur_copy = BackBufferCopy.new()
 	_fatigue_blur_copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
 	_fatigue_blur_copy.visible = false
-	warstwa.add_child(_fatigue_blur_copy)
+	layer.add_child(_fatigue_blur_copy)
 
 	_fatigue_blur_rect = ColorRect.new()
 	_fatigue_blur_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_fatigue_blur_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fatigue_blur_rect.material = _fatigue_blur_mat
 	_fatigue_blur_rect.visible = false
-	warstwa.add_child(_fatigue_blur_rect)
+	layer.add_child(_fatigue_blur_rect)
 
 
 func _update_stamina(delta: float) -> void:
@@ -503,8 +433,7 @@ func _update_stamina(delta: float) -> void:
 	if _sprinting:
 		stamina -= delta / maxf(sprint_duration, 0.1)
 	else:
-		var mnoznik := 1.0 if _moving else 1.5
-		stamina += delta / maxf(stamina_regen_time, 0.1) * mnoznik
+		stamina += delta / maxf(stamina_regen_time, 0.1) * (1.0 if _moving else 1.5)
 	stamina = clampf(stamina, 0.0, 1.0)
 
 	if stamina <= 0.0:
@@ -515,7 +444,6 @@ func _update_stamina(delta: float) -> void:
 		_exhausted = false
 
 	_rest_left = maxf(_rest_left - delta, 0.0)
-
 	_fatigue = 1.0 - stamina
 	_update_fatigue_blur()
 
@@ -523,12 +451,12 @@ func _update_stamina(delta: float) -> void:
 func _update_fatigue_blur() -> void:
 	if _fatigue_blur_rect == null or _fatigue_blur_mat == null:
 		return
-	var blisko := pow(_fatigue, fatigue_effect_power)
-	var widoczne := blisko > 0.01
-	if widoczne:
-		_fatigue_blur_mat.set_shader_parameter("sila", clampf(blisko * fatigue_blur_amount, 0.0, 1.0))
-	_fatigue_blur_rect.visible = widoczne
-	_fatigue_blur_copy.visible = widoczne
+	var intensity := pow(_fatigue, fatigue_effect_power)
+	var is_visible := intensity > 0.01
+	if is_visible:
+		_fatigue_blur_mat.set_shader_parameter("sila", clampf(intensity * fatigue_blur_amount, 0.0, 1.0))
+	_fatigue_blur_rect.visible = is_visible
+	_fatigue_blur_copy.visible = is_visible
 
 
 func _can_sprint() -> bool:
@@ -547,6 +475,8 @@ func moze_sterowac() -> bool:
 	return not _dead and not kontrola_zablokowana and not _inventory_open()
 
 
+# ---------- Health & Death ----------
+
 func _setup_health() -> void:
 	health = max_health
 	_since_damage = 0.0
@@ -555,16 +485,9 @@ func _setup_health() -> void:
 	add_child(health_overlay)
 	_update_health_overlay(true)
 
-	low_breath_player = AudioStreamPlayer.new()
-	low_breath_player.name = "LowHealthBreathPlayer"
-	low_breath_player.volume_db = low_health_breath_min_db
-	add_child(low_breath_player)
+	low_breath_player = _get_or_create_audio_player("LowHealthBreathPlayer", low_health_breath_min_db)
 	AudioLoop.zapetl(low_health_breath_sound)
-
-	cough_player = AudioStreamPlayer.new()
-	cough_player.name = "CoughPlayer"
-	cough_player.volume_db = cough_volume_db
-	add_child(cough_player)
+	cough_player = _get_or_create_audio_player("CoughPlayer", cough_volume_db)
 
 
 func take_damage(amount: float) -> void:
@@ -577,9 +500,8 @@ func take_damage(amount: float) -> void:
 
 
 func heal(amount: float) -> void:
-	if _dead or amount <= 0.0:
-		return
-	_set_health(health + amount)
+	if not _dead and amount > 0.0:
+		_set_health(health + amount)
 
 
 func is_dead() -> bool:
@@ -595,9 +517,8 @@ func _set_health(value: float) -> void:
 
 
 func _update_health_overlay(instant: bool = false) -> void:
-	if health_overlay == null:
-		return
-	health_overlay.ustaw_natezenie(_health_intensity(), instant)
+	if health_overlay != null:
+		health_overlay.ustaw_natezenie(_health_intensity(), instant)
 
 
 func _health_intensity() -> float:
@@ -614,10 +535,8 @@ func _update_health_audio(delta: float) -> void:
 			if not low_breath_player.playing:
 				low_breath_player.stream = low_health_breath_sound
 				low_breath_player.play()
-			var k := pow(_health_audio_level, 1.5)
-			low_breath_player.volume_db = lerpf(low_health_breath_min_db, low_health_breath_max_db, k)
-			low_breath_player.pitch_scale = lerpf(
-					low_health_breath_pitch_min, low_health_breath_pitch_max, _health_audio_level)
+			low_breath_player.volume_db = lerpf(low_health_breath_min_db, low_health_breath_max_db, pow(_health_audio_level, 1.5))
+			low_breath_player.pitch_scale = lerpf(low_health_breath_pitch_min, low_health_breath_pitch_max, _health_audio_level)
 		elif low_breath_player.playing:
 			low_breath_player.stop()
 
@@ -666,10 +585,12 @@ func _die() -> void:
 		health_overlay.smierc()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
-	var ekran := EkranSmierciScript.new()
-	add_child(ekran)
-	ekran.pokaz()
+	var death_screen := EkranSmierciScript.new()
+	add_child(death_screen)
+	death_screen.pokaz()
 
+
+# ---------- Inventory & Crouch ----------
 
 func _inventory_open() -> bool:
 	return inventory_ui != null and inventory_ui.otwarty
@@ -684,7 +605,6 @@ func _toggle_inventory() -> void:
 	else:
 		inventory_ui.otworz()
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	mouse_input = Vector2.ZERO
 
 
 func _setup_crouch() -> void:
@@ -693,12 +613,10 @@ func _setup_crouch() -> void:
 			_col = child as CollisionShape3D
 			break
 	if _col == null:
-		push_warning("Brak CollisionShape3D pod graczem - kucanie zmieni tylko kamerę")
 		return
 
 	var height := _get_shape_height(_col.shape)
 	if height <= 0.0:
-		push_warning("Kucanie obsługuje kolizję typu Capsule / Cylinder / Box - zmieni tylko kamerę")
 		_col = null
 		return
 
@@ -757,7 +675,7 @@ func _can_stand() -> bool:
 	query.shape = standing_shape
 	query.transform = standing_transform
 	query.collision_mask = collision_mask
-	query.exclude = [get_rid()]
+	query.exclude = _ray_exclusions
 	query.collide_with_bodies = true
 	query.collide_with_areas = false
 	return get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
@@ -772,38 +690,34 @@ func _set_crouching(state: bool) -> void:
 	set_process(true)
 
 
-# --- Poprawiona obsługa pozycji kamery przy kucaniu ---
-func _update_crouch_camera(delta: float) -> bool:
+func _process(delta: float) -> void:
 	var target := -(_stand_h - _crouch_h) if _crouching else 0.0
 	if _cam_offset == target:
-		return false
+		set_process(false)
+		return
 	var new_offset := lerpf(_cam_offset, target, 1.0 - exp(-crouch_transition_speed * delta))
 	if absf(new_offset - target) < 0.001:
 		new_offset = target
 	_cam_offset = new_offset
+	camera.position = camera_base_pos + Vector3(0.0, _cam_offset + _land_offset, 0.0) + _head_bob_offset + _applied_extra
+	if _cam_offset == target:
+		set_process(false)
 
-	camera.position = camera_base_pos + Vector3(0.0, _cam_offset + _land_offset, 0.0) \
-			+ _head_bob_offset + _applied_extra
-	return new_offset != target
 
+# ---------- Input & Interaction ----------
 
 func _setup_input_actions() -> void:
 	for action in INPUT_KEYS:
-		_add_key_action(action, INPUT_KEYS[action])
-
-
-func _add_key_action(action: String, key: Key) -> void:
-	if not InputMap.has_action(action):
-		InputMap.add_action(action)
-	if InputMap.action_get_events(action).is_empty():
-		var ev := InputEventKey.new()
-		ev.physical_keycode = key
-		InputMap.action_add_event(action, ev)
+		if not InputMap.has_action(action):
+			InputMap.add_action(action)
+		if InputMap.action_get_events(action).is_empty():
+			var ev := InputEventKey.new()
+			ev.physical_keycode = INPUT_KEYS[action]
+			InputMap.action_add_event(action, ev)
 
 
 func _input(event: InputEvent) -> void:
-	if debug_health_keys and OS.is_debug_build() \
-			and event is InputEventKey and event.pressed and not event.echo:
+	if debug_health_keys and OS.is_debug_build() and event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode == KEY_F3:
 			take_damage(10.0)
 		elif event.physical_keycode == KEY_F4:
@@ -825,10 +739,14 @@ func _input(event: InputEvent) -> void:
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED \
 			and not kontrola_zablokowana and not kamera_zablokowana:
-		_look(event.relative)
+		rotate_y(-event.relative.x * mouse_sensitivity)
+		var dir_y := 1.0 if invert_y else -1.0
+		camera.rotation.x = clampf(camera.rotation.x + dir_y * event.relative.y * mouse_sensitivity, -MAX_LOOK_ANGLE, MAX_LOOK_ANGLE)
 
 	if event.is_action_pressed("interact") and not event.is_echo() and not kontrola_zablokowana:
-		_try_interact()
+		var target := _get_interact_target()
+		if target:
+			target.interact(self)
 
 	if event.is_action_pressed("ui_cancel"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -836,45 +754,11 @@ func _input(event: InputEvent) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
-func _look(relative: Vector2) -> void:
-	rotate_y(-relative.x * mouse_sensitivity)
-	var kierunek_y := 1.0 if invert_y else -1.0   # mysz w górę = patrzysz w górę
-	camera.rotation.x = clampf(
-			camera.rotation.x + kierunek_y * relative.y * mouse_sensitivity,
-			-MAX_LOOK_ANGLE, MAX_LOOK_ANGLE)
-	mouse_input += relative
-
-
 func _get_interact_target() -> Object:
 	if interact_ray == null or not interact_ray.is_colliding():
 		return null
 	var target := interact_ray.get_collider()
-	if is_instance_valid(target) and target.has_method("interact"):
-		return target
-	return null
-
-
-func _try_interact() -> void:
-	var target := _get_interact_target()
-	if target:
-		target.interact(self)
-
-
-func give_flashlight() -> void:
-	if flashlight:
-		flashlight.pick_up()
-	if held_root:
-		held_root.visible = true
-		mouse_input = Vector2.ZERO
-		set_process(true)
-
-
-func schowaj_latarke() -> void:
-	if flashlight:
-		flashlight.zabierz()
-	if held_root:
-		held_root.visible = false
-	mouse_input = Vector2.ZERO
+	return target if (is_instance_valid(target) and target.has_method("interact")) else null
 
 
 func _create_prompt_label() -> void:
@@ -900,332 +784,226 @@ func _update_prompt() -> void:
 	prompt_label.visible = target != null and not _inventory_open() and not kontrola_zablokowana
 	if target:
 		var text = target.get("prompt_text")
-		var prefix = target.get("prompt_prefix")   # drzwi/szuflady podają "[LPM] ", reszta zostaje na "[E] "
+		var prefix = target.get("prompt_prefix")
 		prompt_label.text = (str(prefix) if prefix != null else "[E] ") + (str(text) if text != null else "Użyj")
 
 
-func _setup_footstep_player() -> void:
-	# Uwaga: AudioStreamPlayer3D NIE dziedziczy po AudioStreamPlayer, więc scenowego
-	# FootstepPlayer (3D) nie da się przypisać wprost - bierzemy z niego domyślny dźwięk,
-	# inaczej brak pasującej powierzchni = cisza w krokach.
-	var znaleziony := find_child("FootstepPlayer", true, false)
-	footstep_player = znaleziony as AudioStreamPlayer
-	if footstep_player == null:
-		footstep_player = AudioStreamPlayer.new()
-		footstep_player.name = "FootstepPlayer"
-		add_child(footstep_player)
-		if znaleziony != null:
-			footstep_player.stream = znaleziony.get("stream") as AudioStream
-	footstep_player.volume_db = footstep_volume_db
-	footstep_player.max_polyphony = 3
+# ---------- Audio (Footsteps, Landing, Sprint Loops) ----------
+
+func _get_or_create_audio_player(node_name: String, volume_db: float = 0.0, polyphony: int = 1) -> AudioStreamPlayer:
+	var existing := find_child(node_name, true, false)
+	var player := existing as AudioStreamPlayer
+	if player == null:
+		player = AudioStreamPlayer.new()
+		player.name = node_name
+		add_child(player)
+		if existing != null:
+			player.stream = existing.get("stream") as AudioStream
+	player.volume_db = volume_db
+	player.max_polyphony = polyphony
+	return player
 
 
-func _handle_footsteps(delta: float) -> void:
-	if _moving:
-		step_progress += _h_speed * delta
-		var interval := maxf(step_distance, 0.1)
-		if step_progress >= interval:
-			step_progress = fmod(step_progress, interval)
-			_play_step()
-	else:
-		step_progress = maxf(step_distance, 0.1)
+func _setup_audio_players() -> void:
+	footstep_player = _get_or_create_audio_player("FootstepPlayer", footstep_volume_db, 3)
+	landing_player = _get_or_create_audio_player("LandingPlayer", landing_volume_db, 2)
+	breath_player = _get_or_create_audio_player("BreathPlayer", breath_volume_db)
+	heart_player = _get_or_create_audio_player("HeartPlayer", heartbeat_volume_db)
+	AudioLoop.zapetl(breath_sound)
+	AudioLoop.zapetl(heartbeat_sound)
 
 
-func _play_step() -> void:
-	var powierzchnia := _powierzchnia_pod_graczem()
-	var dzwieki: Array[AudioStream] = footstep_sounds
-	var korekta_db := 0.0
-	if powierzchnia != null and not powierzchnia.dzwieki.is_empty():
-		dzwieki = powierzchnia.dzwieki
-		korekta_db = powierzchnia.glosnosc_db
+func _play_footstep() -> void:
+	var surface := _get_surface_under_player()
+	var streams: Array[AudioStream] = footstep_sounds
+	var db_offset := 0.0
+	if surface != null and not surface.dzwieki.is_empty():
+		streams = surface.dzwieki
+		db_offset = surface.glosnosc_db
 
-	if not dzwieki.is_empty():
-		footstep_player.stream = dzwieki.pick_random()
+	if not streams.is_empty():
+		footstep_player.stream = streams.pick_random()
 	if footstep_player.stream == null:
 		return
+
 	footstep_player.pitch_scale = randf_range(0.9, 1.1)
-	footstep_player.volume_db = footstep_volume_db + korekta_db + (crouch_footstep_db if _crouching else 0.0)
+	footstep_player.volume_db = footstep_volume_db + db_offset + (crouch_footstep_db if _crouching else 0.0)
 	footstep_player.play()
-	if debug_footsteps:
-		print("krok: ", powierzchnia.nazwa if powierzchnia != null else "domyślna",
-				" (id tekstury terenu: ", _ostatni_id_tekstury, ")")
 
 
-# Zwraca powierzchnię, na której stoi gracz (grupa podłoża > tekstura Terrain3D), albo null.
-func _powierzchnia_pod_graczem() -> PowierzchniaKrokow:
-	_ostatni_id_tekstury = -1
+func _get_surface_under_player() -> PowierzchniaKrokow:
+	_last_texture_id = -1
 	if powierzchnie.is_empty():
 		return null
 
 	var query := PhysicsRayQueryParameters3D.create(
-			global_position + Vector3.UP * 0.2,
-			global_position + Vector3.DOWN * 3.0,
-			collision_mask, [get_rid()])
+		global_position + Vector3.UP * 0.2,
+		global_position + Vector3.DOWN * 3.0,
+		world_collision_mask,
+		_ray_exclusions
+	)
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty():
 		return null
 
-	# 1. Grupa podłoża (np. podłoga w budynku) - ma pierwszeństwo przed terenem
-	var obiekt := hit.get("collider") as Node
-	if obiekt != null:
-		var rodzic := obiekt.get_parent()
-		for p in powierzchnie:
-			if p == null or p.grupa == &"":
-				continue
-			if obiekt.is_in_group(p.grupa) or (rodzic != null and rodzic.is_in_group(p.grupa)):
-				return p
+	var collider := hit.get("collider") as Node
+	if collider != null:
+		var parent := collider.get_parent()
+		for surface in powierzchnie:
+			if surface != null and surface.grupa != &"":
+				if collider.is_in_group(surface.grupa) or (parent != null and parent.is_in_group(surface.grupa)):
+					return surface
 
-	# 2. Tekstura namalowana w Terrain3D
-	var id := _id_tekstury_terenu(hit.position)
-	_ostatni_id_tekstury = id
-	if id >= 0:
-		for p in powierzchnie:
-			if p != null and p.id_tekstury == id:
-				return p
+	var tex_id := _get_terrain_texture_id(hit.position)
+	_last_texture_id = tex_id
+	if tex_id >= 0:
+		for surface in powierzchnie:
+			if surface != null and surface.id_tekstury == tex_id:
+				return surface
 	return null
 
 
-func _id_tekstury_terenu(poz: Vector3) -> int:
-	if terrain == null and not _teren_szukany:
-		_teren_szukany = true
-		terrain = _znajdz_terrain3d(get_tree().current_scene)
-		if terrain == null:
-			push_warning("Nie znaleziono węzła Terrain3D - przypisz 'Terrain' w Inspektorze gracza (grupa Kroki - powierzchnie)")
+func _get_terrain_texture_id(pos: Vector3) -> int:
+	if terrain == null and not _terrain_searched:
+		_terrain_searched = true
+		terrain = _find_terrain3d(get_tree().current_scene)
 	if terrain == null:
 		return -1
 
-	# Terrain3D 1.x: terrain.data, starsze wersje: terrain.storage
-	var dane = terrain.get("data")
-	if dane == null:
-		dane = terrain.get("storage")
-	if dane == null:
+	var data = terrain.get("data") if terrain.get("data") != null else terrain.get("storage")
+	if data == null:
 		return -1
 
-	# Stoimy na czymś innym niż teren (np. podłoga budynku bez grupy) - domyślny dźwięk
-	var wysokosc = dane.get_height(poz)
-	if wysokosc == null or is_nan(wysokosc) or absf(wysokosc - poz.y) > teren_tolerancja_wysokosci:
+	var height = data.get_height(pos)
+	if height == null or is_nan(height) or absf(height - pos.y) > teren_tolerancja_wysokosci:
 		return -1
 
-	# Vector3: x = tekstura bazowa, y = tekstura overlay, z = mieszanie (0..1)
-	var t = dane.get_texture_id(poz)
-	if not (t is Vector3) or is_nan(t.x):
+	var tex = data.get_texture_id(pos)
+	if not (tex is Vector3) or is_nan(tex.x):
 		return -1
-	return int(t.y) if t.z >= teren_prog_mieszania else int(t.x)
+	return int(tex.y) if tex.z >= teren_prog_mieszania else int(tex.x)
 
 
-func _znajdz_terrain3d(wezel: Node) -> Node3D:
-	if wezel == null:
+func _find_terrain3d(node: Node) -> Node3D:
+	if node == null:
 		return null
-	if wezel.get_class() == "Terrain3D":
-		return wezel as Node3D
-	for dziecko in wezel.get_children():
-		var znaleziony := _znajdz_terrain3d(dziecko)
-		if znaleziony != null:
-			return znaleziony
+	if node.get_class() == "Terrain3D":
+		return node as Node3D
+	for child in node.get_children():
+		var found := _find_terrain3d(child)
+		if found != null:
+			return found
 	return null
 
 
-# --- Lądowanie: zanurzenie kamery + dźwięk ---
-func _setup_landing_player() -> void:
-	landing_player = get_node_or_null("LandingPlayer") as AudioStreamPlayer
-	if landing_player == null:
-		landing_player = AudioStreamPlayer.new()
-		landing_player.name = "LandingPlayer"
-		add_child(landing_player)
-	landing_player.max_polyphony = 2
+func _update_landing_recovery(delta: float) -> void:
+	if _land_offset != 0.0:
+		_land_offset *= exp(-landing_dip_recovery * delta)
+		if absf(_land_offset) < 0.0005:
+			_land_offset = 0.0
 
 
-# Kamera wraca po zanurzeniu. Wołane zawsze, także po śmierci, żeby offset nie został na stałe.
-func _odswiez_ladowanie(delta: float) -> void:
-	if _land_offset == 0.0:
+func _detect_landing(prev_vy: float) -> void:
+	var grounded := is_on_floor()
+	if grounded and _was_airborne and prev_vy < 0.0:
+		var impact_speed := -prev_vy
+		_land_offset = -clampf(impact_speed * landing_dip_per_speed, 0.0, landing_dip_max)
+		_play_landing_sound(impact_speed)
+	_was_airborne = not grounded
+
+
+func _play_landing_sound(impact_speed: float) -> void:
+	if landing_player == null or impact_speed < landing_min_speed:
 		return
-	_land_offset *= exp(-landing_dip_recovery * delta)
-	if absf(_land_offset) < 0.0005:
-		_land_offset = 0.0
-
-
-# Wołane zaraz po move_and_slide(): dotknięcie ziemi po locie = lądowanie.
-func _wykryj_ladowanie(predkosc_y_przed: float) -> void:
-	var na_ziemi := is_on_floor()
-	if na_ziemi and _byl_w_powietrzu and predkosc_y_przed < 0.0:
-		_uderzenie(-predkosc_y_przed)
-	_byl_w_powietrzu = not na_ziemi
-
-
-func _uderzenie(predkosc: float) -> void:
-	# im szybszy upadek, tym mocniej siada kamera (nie więcej niż landing_dip_max)
-	_land_offset = -clampf(predkosc * landing_dip_per_speed, 0.0, landing_dip_max)
-	_zagraj_ladowanie(predkosc)
-	if debug_landing:
-		print("ladowanie: %.1f m/s -> kamera %.3f m" % [predkosc, _land_offset])
-
-
-# Dźwięk lądowania. Bez klipów w "Landing Sounds" bierze krok z powierzchni pod graczem,
-# tylko niżej (landing_pitch) i głośniej - ciężki krok czyta się jak wylądowanie.
-func _zagraj_ladowanie(predkosc: float) -> void:
-	if landing_player == null or predkosc < landing_min_speed:
-		return
-	var dzwieki: Array[AudioStream] = []
+	var streams: Array[AudioStream] = []
 	if not landing_sounds.is_empty():
-		dzwieki = landing_sounds
+		streams = landing_sounds
 	else:
-		var powierzchnia := _powierzchnia_pod_graczem()
-		if powierzchnia != null and not powierzchnia.dzwieki.is_empty():
-			dzwieki = powierzchnia.dzwieki
+		var surface := _get_surface_under_player()
+		if surface != null and not surface.dzwieki.is_empty():
+			streams = surface.dzwieki
 		elif not footstep_sounds.is_empty():
-			dzwieki = footstep_sounds
+			streams = footstep_sounds
 		elif footstep_player != null and footstep_player.stream != null:
-			dzwieki.append(footstep_player.stream)
-	if dzwieki.is_empty():
+			streams.append(footstep_player.stream)
+
+	if streams.is_empty():
 		return
-	landing_player.stream = dzwieki.pick_random()
+	landing_player.stream = streams.pick_random()
 	landing_player.pitch_scale = landing_pitch * randf_range(0.96, 1.04)
-	# mocniejszy upadek = głośniej (maks. +8 dB)
-	landing_player.volume_db = landing_volume_db \
-			+ 8.0 * clampf((predkosc - landing_min_speed) / 8.0, 0.0, 1.0)
+	landing_player.volume_db = landing_volume_db + 8.0 * clampf((impact_speed - landing_min_speed) / 8.0, 0.0, 1.0)
 	landing_player.play()
 
 
-func _setup_sprint_audio() -> void:
-	breath_player = _make_loop_player("BreathPlayer", breath_volume_db)
-	heart_player = _make_loop_player("HeartPlayer", heartbeat_volume_db)
-	AudioLoop.zapetl(breath_sound)
-	AudioLoop.zapetl(heartbeat_sound)
-	if breath_sound == null:
-		push_warning("Brak dźwięku sapania: uzupełnij 'Breath Sound' w Inspektorze gracza (grupa Sprint - sapanie)")
-	if heartbeat_sound == null:
-		push_warning("Brak dźwięku serca: uzupełnij 'Heartbeat Sound' w Inspektorze gracza (grupa Sprint - bicie serca)")
-
-
-func _make_loop_player(player_name: String, volume_db: float) -> AudioStreamPlayer:
-	var p := find_child(player_name, true, false) as AudioStreamPlayer
-	if p == null:
-		p = AudioStreamPlayer.new()
-		p.name = player_name
-		add_child(p)
-	p.volume_db = volume_db
-	return p
-
-
 func _update_sprint_audio(delta: float) -> void:
-	if _sprinting:
-		_sprint_time += delta
-	else:
-		_sprint_time = 0.0
-
+	_sprint_time = (_sprint_time + delta) if _sprinting else 0.0
 	_breath_left = _tick_sound_timer(_breath_left, breath_start_delay, breath_recovery_time, delta)
 	_heart_left = _tick_sound_timer(_heart_left, heartbeat_start_delay, heartbeat_recovery_time, delta)
 
-	var breath_active := _breath_left > 0.0
-	var breath_target_db := breath_volume_db
-	if stamina_enabled:
-		breath_active = breath_active or _fatigue > 0.02
-		breath_target_db = lerpf(breath_min_volume_db, breath_volume_db, pow(_fatigue, 1.3))
-		if breath_player != null:
-			breath_player.pitch_scale = lerpf(breath_pitch_min, breath_pitch_max, _fatigue)
+	var breath_active := _breath_left > 0.0 or (stamina_enabled and _fatigue > 0.02)
+	var breath_db := lerpf(breath_min_volume_db, breath_volume_db, pow(_fatigue, 1.3)) if stamina_enabled else breath_volume_db
+	if stamina_enabled and breath_player != null:
+		breath_player.pitch_scale = lerpf(breath_pitch_min, breath_pitch_max, _fatigue)
+	_drive_loop(breath_player, breath_sound, breath_db, breath_active, delta)
 
-	_drive_loop(breath_player, breath_sound, breath_target_db, breath_active, delta)
-	var heart_active := _heart_left > 0.0
-	var heart_target_db := heartbeat_volume_db
-	if stamina_enabled:
-		heart_active = heart_active or _fatigue > 0.1
-		heart_target_db = lerpf(heartbeat_min_volume_db, heartbeat_volume_db, pow(_fatigue, 1.3))
-		if heart_player != null:
-			heart_player.pitch_scale = lerpf(heartbeat_pitch_min, heartbeat_pitch_max, _fatigue)
-
-	_drive_loop(heart_player, heartbeat_sound, heart_target_db, heart_active, delta)
+	var heart_active := _heart_left > 0.0 or (stamina_enabled and _fatigue > 0.1)
+	var heart_db := lerpf(heartbeat_min_volume_db, heartbeat_volume_db, pow(_fatigue, 1.3)) if stamina_enabled else heartbeat_volume_db
+	if stamina_enabled and heart_player != null:
+		heart_player.pitch_scale = lerpf(heartbeat_pitch_min, heartbeat_pitch_max, _fatigue)
+	_drive_loop(heart_player, heartbeat_sound, heart_db, heart_active, delta)
 
 
 func _tick_sound_timer(left: float, start_delay: float, recovery: float, delta: float) -> float:
 	if _sprinting:
-		if _sprint_time >= start_delay:
-			return maxf(recovery, 0.01)
-		return left
+		return maxf(recovery, 0.01) if _sprint_time >= start_delay else left
 	return maxf(left - delta, 0.0)
 
 
-func _drive_loop(player: AudioStreamPlayer, stream: AudioStream, base_db: float, active: bool, delta: float) -> void:
+func _drive_loop(player: AudioStreamPlayer, stream: AudioStream, target_db: float, active: bool, delta: float) -> void:
 	if player == null or stream == null:
 		return
-
-	var fade_speed := absf(base_db - SOUND_SILENT_DB) / maxf(sound_fade_time, 0.05)
-
+	var fade_speed := absf(target_db - SOUND_SILENT_DB) / maxf(sound_fade_time, 0.05)
 	if active:
 		if not player.playing:
-			var same_stream := player.stream == stream
+			var same := player.stream == stream
 			player.stream = stream
-			if not same_stream or player.volume_db <= SOUND_SILENT_DB:
+			if not same or player.volume_db <= SOUND_SILENT_DB:
 				player.volume_db = SOUND_SILENT_DB
 			player.play()
-			if debug_sprint_audio:
-				print("start dźwięku: ", player.name)
-		player.volume_db = move_toward(player.volume_db, base_db, fade_speed * delta)
+		player.volume_db = move_toward(player.volume_db, target_db, fade_speed * delta)
 	elif player.playing:
 		player.volume_db -= fade_speed * delta
 		if player.volume_db <= SOUND_SILENT_DB:
 			player.stop()
-			if debug_sprint_audio:
-				print("koniec dźwięku: ", player.name)
 
 
-func _process(delta: float) -> void:
-	var camera_busy := _update_crouch_camera(delta)
-	var held_active := held_root != null and held_flashlight != null and held_root.visible
-
-	if held_active:
-		_update_held_flashlight(delta)
-	else:
-		mouse_input = Vector2.ZERO
-
-	if not camera_busy and not held_active:
-		set_process(false)
-
-
-func _update_held_flashlight(delta: float) -> void:
-	var smooth := 1.0 - exp(-sway_smooth * delta)
-	bob_current = bob_current.lerp(_calc_target_bob(delta), smooth)
-	sway_current = sway_current.lerp(_calc_target_sway(), smooth)
-	mouse_input = Vector2.ZERO
-
-	held_flashlight.position = held_base_pos + bob_current
-	held_flashlight.rotation = held_base_rot + sway_current
-
-
-func _calc_target_bob(delta: float) -> Vector3:
-	if _moving:
-		bob_time += delta * _h_speed * head_bob_speed_factor
-		return Vector3(
-			cos(bob_time) * bob_amount,
-			sin(bob_time * 2.0) * bob_amount * 0.7,
-			0.0
-		)
-	_breath_time += delta
-	return Vector3(0.0, sin(_breath_time * idle_breath_speed) * idle_breath_amount, 0.0)
-
-
-func _calc_target_sway() -> Vector3:
-	return Vector3(
-		clampf(mouse_input.y * sway_amount, -sway_max, sway_max),
-		clampf(mouse_input.x * sway_amount, -sway_max, sway_max),
-		0.0
-	)
-
+# ---------- Physics Loop ----------
 
 func _physics_process(delta: float) -> void:
-	_odswiez_ladowanie(delta)
+	_update_landing_recovery(delta)
 	if _dead:
-		_physics_dead(delta)
+		stop_horizontal(deceleration, delta)
+		apply_gravity(delta)
+		move_and_slide()
+		_h_speed = 0.0
+		_moving = false
+		_sprinting = false
+		_update_stamina(delta)
+		_update_head_bob(delta)
+		_update_animation()
+		_update_sprint_audio(delta)
+		_update_health_audio(delta)
 		return
 
 	_update_crouch()
 	_apply_gravity_and_jump(delta)
 	_apply_movement(delta)
-	var predkosc_y_przed := velocity.y
-	move_and_slide()
-	_wykryj_ladowanie(predkosc_y_przed)
-	_pchaj_obiekty(Vector2(velocity.x, velocity.z).length())
 
-	_h_speed = Vector2(velocity.x, velocity.z).length()
+	var prev_vy := velocity.y
+	step_entity_physics(delta, true)
+	_detect_landing(prev_vy)
+
+	_h_speed = _horizontal_speed
 	_moving = is_on_floor() and _h_speed > MIN_MOVE_SPEED
 	_sprinting = _moving and not _crouching and not _inventory_open() \
 			and not kontrola_zablokowana and Input.is_action_pressed("sprint") and _can_sprint()
@@ -1234,47 +1012,14 @@ func _physics_process(delta: float) -> void:
 	_update_head_bob(delta)
 	_update_animation()
 	_update_sprint_audio(delta)
-	_handle_footsteps(delta)
 	_update_health(delta)
 	_update_health_audio(delta)
 	_update_prompt()
 
 
-func _physics_dead(delta: float) -> void:
-	var horizontal := Vector2(velocity.x, velocity.z).move_toward(Vector2.ZERO, deceleration * delta)
-	velocity.x = horizontal.x
-	velocity.z = horizontal.y
-	if not is_on_floor():
-		velocity.y -= gravity * delta
-	move_and_slide()
-
-
-	_h_speed = 0.0
-	_moving = false
-	_sprinting = false
-	_update_stamina(delta)
-	_update_head_bob(delta)
-	_update_animation()
-	_update_sprint_audio(delta)
-	_update_health_audio(delta)
-func _pchaj_obiekty(predkosc_h: float) -> void:
-	if predkosc_h < 0.1:
-		return
-	for i in get_slide_collision_count():
-		var k := get_slide_collision(i)
-		var b := k.get_collider() as RigidBody3D
-		if b == null:
-			continue
-		var kierunek := -k.get_normal()
-		kierunek.y = 0.0
-		if kierunek.is_zero_approx():
-			continue
-		b.apply_central_impulse(kierunek.normalized() * predkosc_h * sila_pchania)
-
-
 func _apply_gravity_and_jump(delta: float) -> void:
 	if not is_on_floor():
-		velocity.y -= gravity * delta
+		apply_gravity(delta)
 		_jump_pending = false
 		return
 
@@ -1287,17 +1032,13 @@ func _apply_gravity_and_jump(delta: float) -> void:
 	_jumped = false
 	if not _crouching and not _inventory_open() and not kontrola_zablokowana and not is_resting() \
 			and Input.is_action_just_pressed("jump"):
-		_start_jump()
-
-
-func _start_jump() -> void:
-	var full := HERO_LIB + "/jump"
-	if anim_player != null and anim_player.has_animation(full):
-		_jump_pending = true
-		_jump_wait = anim_player.get_animation(full).length * jump_launch_ratio
-		_anim_current = ""
-	else:
-		_launch_jump()
+		var full := HERO_LIB + "/jump"
+		if anim_player != null and anim_player.has_animation(full):
+			_jump_pending = true
+			_jump_wait = anim_player.get_animation(full).length * jump_launch_ratio
+			_anim_current = ""
+		else:
+			_launch_jump()
 
 
 func _launch_jump() -> void:
@@ -1308,8 +1049,8 @@ func _launch_jump() -> void:
 
 func _apply_movement(delta: float) -> void:
 	var input_dir := Vector2.ZERO
-	var skok_blokuje := _jump_pending and jump_blocks_movement
-	if not _inventory_open() and not kontrola_zablokowana and not is_resting() and not skok_blokuje:
+	var jump_blocked := _jump_pending and jump_blocks_movement
+	if not _inventory_open() and not kontrola_zablokowana and not is_resting() and not jump_blocked:
 		input_dir = Input.get_vector("left", "right", "forward", "back")
 	var direction := (basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 
@@ -1321,55 +1062,30 @@ func _apply_movement(delta: float) -> void:
 		speed = sprint_speed
 
 	var rate := acceleration if direction != Vector3.ZERO else deceleration
-	var horizontal := Vector2(velocity.x, velocity.z).move_toward(
-			Vector2(direction.x, direction.z) * speed, rate * delta)
-	velocity.x = horizontal.x
-	velocity.z = horizontal.y
+	move_horizontal(direction * speed, rate, delta)
 
 
-# --- Bezpieczne obliczanie Head Bobbing względem pozycji bazowej (bez accumulowania '+=') ---
 func _update_head_bob(delta: float) -> void:
-	var cel_poz := Vector3.ZERO
-	var cel_roll := 0.0
+	var target_pos := Vector3.ZERO
+	var target_roll := 0.0
 
 	if _moving:
-		var amp := 1.0
-		var roll_amp := 1.0
-		if _sprinting:
-			amp = head_bob_sprint_multiplier
-			roll_amp = head_bob_sprint_roll_multiplier
-		elif _crouching:
-			amp = head_bob_crouch_multiplier
-			roll_amp = head_bob_crouch_multiplier
-
-		bob_czas += delta * _h_speed * head_bob_freq * 0.5
-		cel_poz = Vector3(
-			cos(bob_czas) * head_bob_amount_x * amp,
-			sin(bob_czas * 2.0) * head_bob_amount_y * amp,
-			0.0
-		)
-		cel_roll = cos(bob_czas) * head_bob_roll * roll_amp
+		var amp := head_bob_sprint_multiplier if _sprinting else (head_bob_crouch_multiplier if _crouching else 1.0)
+		var roll_amp := head_bob_sprint_roll_multiplier if _sprinting else (head_bob_crouch_multiplier if _crouching else 1.0)
+		_bob_time_cam += delta * _h_speed * head_bob_freq * 0.5
+		target_pos = Vector3(cos(_bob_time_cam) * head_bob_amount_x * amp, sin(_bob_time_cam * 2.0) * head_bob_amount_y * amp, 0.0)
+		target_roll = cos(_bob_time_cam) * head_bob_roll * roll_amp
 
 	var smooth := 1.0 - exp(-head_bob_smooth * delta)
-
-	_head_bob_offset = _head_bob_offset.lerp(cel_poz, smooth)
+	_head_bob_offset = _head_bob_offset.lerp(target_pos, smooth)
 	_applied_extra = _applied_extra.lerp(camera_extra_offset, smooth)
-	_head_bob_roll = lerpf(_head_bob_roll, cel_roll, smooth)
+	_head_bob_roll = lerpf(_head_bob_roll, target_roll, smooth)
 
-	var blisko := pow(_fatigue, fatigue_effect_power)
-	_fatigue_time += delta * (1.0 + blisko * 1.5)
-	camera.h_offset = sin(_fatigue_time * 1.3) * fatigue_sway_amount * blisko + shake_offset.x
-	camera.v_offset = sin(_fatigue_time * 2.1) * fatigue_sway_amount * 0.6 * blisko + shake_offset.y
-	var fatigue_roll := sin(_fatigue_time * 0.9) * fatigue_roll_amount * blisko
+	var fatigue_intensity := pow(_fatigue, fatigue_effect_power)
+	_fatigue_time += delta * (1.0 + fatigue_intensity * 1.5)
+	camera.h_offset = sin(_fatigue_time * 1.3) * fatigue_sway_amount * fatigue_intensity + shake_offset.x
+	camera.v_offset = sin(_fatigue_time * 2.1) * fatigue_sway_amount * 0.6 * fatigue_intensity + shake_offset.y
+	var fatigue_roll := sin(_fatigue_time * 0.9) * fatigue_roll_amount * fatigue_intensity
 
 	camera.rotation.z = _head_bob_roll + fatigue_roll
-	camera.position = camera_base_pos + Vector3(0.0, _cam_offset + _land_offset, 0.0) \
-			+ _head_bob_offset + _applied_extra
-
-
-func _disable_collisions(node: Node) -> void:
-	if node is CollisionObject3D:
-		node.collision_layer = 0
-		node.collision_mask = 0
-	for child in node.get_children():
-		_disable_collisions(child)
+	camera.position = camera_base_pos + Vector3(0.0, _cam_offset + _land_offset, 0.0) + _head_bob_offset + _applied_extra

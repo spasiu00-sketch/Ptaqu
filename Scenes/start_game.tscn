@@ -13,7 +13,7 @@
 [ext_resource type="PackedScene" uid="uid://butl8frkc3sqx" path="res://Scenes/słup.tscn" id="7_avyfn"]
 [ext_resource type="PackedScene" uid="uid://brw4nb4620u43" path="res://Scenes/Bateria.tscn" id="9_ce2wr"]
 [ext_resource type="Script" uid="uid://dr1pcyofeho26" path="res://Skrypts/Interakcja/Migotanie_swiateł.gd" id="9_u5pcf"]
-[ext_resource type="Script" uid="uid://bg52aduhtm6o4" path="res://Skrypts/przedmioty/Bateria_Spawner.gd" id="9_uk4b7"]
+[ext_resource type="Script" uid="uid://bg52aduhtm6o4" path="res://Skrypts/przedmioty/prop_spawner.gd" id="9_uk4b7"]
 [ext_resource type="Script" uid="uid://b6hh7chvgo55x" path="res://Skrypts/MENU/Niebo.gd" id="12_7qaaq"]
 [ext_resource type="Script" uid="uid://7eodsibmmf2u" path="res://Skrypts/MENU/Intro.gd" id="14_u5pcf"]
 [ext_resource type="Script" uid="uid://c2pdrxisw4v5h" path="res://Skrypts/MENU/Pauza.gd" id="15_ihq08"]
@@ -193,7 +193,7 @@ transform = Transform3D(-0.50000006, 0, 0.8660254, 0, 1, 0, -0.8660254, 0, -0.50
 [node name="Bateria_spawner" type="Node3D" parent="." unique_id=1889439638]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -4.2466717)
 script = ExtResource("9_uk4b7")
-scena_baterii = ExtResource("9_ce2wr")
+scene_to_spawn = ExtResource("9_ce2wr")
 
 [node name="Marker3D5" type="Marker3D" parent="Bateria_spawner" unique_id=59823521]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.16017318, 1.7380171, 17.540577)

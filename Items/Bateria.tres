@@ -6,8 +6,9 @@
 [resource]
 script = ExtResource("2_jb78d")
 nazwa = "Bateria"
-opis = "TESTOWA BATERIA do napełnieina Latarki
-"
+opis = "TESTOWA BATERIA do napełnieina Latarki"
 ikona = ExtResource("1_tyn30")
 stackowalny = true
+max_stack = 5
 uzywalny = true
+world_scene_path = "uid://brw4nb4620u43"

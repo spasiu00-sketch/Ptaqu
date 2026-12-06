@@ -9,4 +9,5 @@ nazwa = "Latarka"
 opis = "Latarka na ziemi
 "
 ikona = ExtResource("1_nvqpi")
+world_scene_path = "uid://5qvdsp11oe4g"
 metadata/_custom_type_script = "uid://dqgq76eyosogs"

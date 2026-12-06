@@ -3,7 +3,7 @@
 [ext_resource type="Texture2D" uid="uid://6ajt4rm3qr6n" path="res://Models/Villain/ptaqu_villain_ptaqu_villain_pigeon.png" id="2_b38yn"]
 [ext_resource type="Script" uid="uid://bwtn5wtbwc4ms" path="res://Skrypts/Lowca/lowca.gd" id="2_rta4c"]
 [ext_resource type="Texture2D" uid="uid://bfm0i4rpxp03c" path="res://Models/Villain/ptaqu_villain_chatgpt procedural.png" id="3_na8ok"]
-[ext_resource type="Script" uid="uid://opdse5p4i0qv" path="res://Skrypts/Lowca/debug_trasa.gd" id="4_na8ok"]
+[ext_resource type="Script" uid="uid://opdse5p4i0qv" path="res://Skrypts/Debug/debug_route.gd" id="4_na8ok"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_bagv5"]
 radius = 0.2368164

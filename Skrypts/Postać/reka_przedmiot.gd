@@ -1,31 +1,26 @@
 class_name RekaPrzedmiotow
 extends Node3D
-
-## Przedmioty w ręku z paskiem 9 slotów na dole ekranu.
-## - Przypisanie: w ekwipunku (Tab) przeciągnij przedmiot na slot paska.
-##   Na pasku: PPM = wyczyść slot, przeciągnięcie na inny slot = zamiana miejscami.
-## - Klawisze 1-9 / kółko myszy = wyjmij / schowaj przedmiot z danego slotu paska.
-## - G = wyrzuć na ziemię to, co masz w ręce (przedmiot z paska albo latarkę).
-## - Pasek chowa się na czas oglądania przedmiotu (podgląd 3D).
-## Przedmiot da się przypisać tylko, jeśli ma model w ręku (węzeł z przedmiot_wrece.gd).
+## Unified Hand Controller & 9-Slot Hotbar.
+## Manages held item switching, bob/sway, wall pullback, primary/secondary input,
+## state syncing with Inventory.Slot, and dropping (G).
 
 signal zmieniono_przedmiot(indeks: int)
 
 const GRUPA := "reka_przedmiotow"
-const KLAWISZE_SLOTOW := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9]
-const ROZMIAR_PASKA := 9
+const SLOT_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9]
+const HOTBAR_SIZE := 9
 
-const COL_TLO := Color(0.030, 0.024, 0.027, 0.82)
-const COL_RAMKA := Color(0.17, 0.11, 0.11)
-const COL_AKTYWNY_TLO := Color(0.17, 0.030, 0.030, 0.92)
-const COL_AKTYWNY_RAMKA := Color(0.88, 0.16, 0.12)
-const COL_CEL_TLO := Color(0.115, 0.075, 0.078, 0.92)
-const COL_CEL_RAMKA := Color(0.62, 0.10, 0.08)
-const COL_TEKST := Color(0.83, 0.79, 0.73)
-const COL_TEKST_CICHY := Color(0.52, 0.47, 0.43)
+const COL_BG := Color(0.030, 0.024, 0.027, 0.82)
+const COL_BORDER := Color(0.17, 0.11, 0.11)
+const COL_ACTIVE_BG := Color(0.17, 0.030, 0.030, 0.92)
+const COL_ACTIVE_BORDER := Color(0.88, 0.16, 0.12)
+const COL_DROP_BG := Color(0.115, 0.075, 0.078, 0.92)
+const COL_DROP_BORDER := Color(0.62, 0.10, 0.08)
+const COL_TEXT := Color(0.83, 0.79, 0.73)
+const COL_TEXT_DIM := Color(0.52, 0.47, 0.43)
 
 @export var gracz: CharacterBody3D
-@export var auto_przypisz_nowe: bool = false   # true = nowy przedmiot z modelem w ręku sam trafia na pierwszy wolny slot i się wyjmuje
+@export var auto_przypisz_nowe: bool = true
 @export var czas_zmiany: float = 0.14
 @export var opuszczenie: float = 0.35
 @export var kolko_myszy: bool = true
@@ -33,69 +28,94 @@ const COL_TEKST_CICHY := Color(0.52, 0.47, 0.43)
 @export var klawisz_wyrzutu: Key = KEY_G
 @export var pokaz_nazwe: bool = true
 @export var pasek_widoczny: bool = true
-@export var pasek_tylko_w_ekwipunku: bool = true   # true = pasek widać tylko przy otwartym ekwipunku (Tab)
+@export var pasek_tylko_w_ekwipunku: bool = false
 
-var _sloty: Array[Node3D] = []
-var _obslugi: Array = []
-var _poz: Array[Vector3] = []
-var _byl_dostepny: Array[bool] = []
-var _aktywny: int = -1
-var _w_zmianie: bool = false
-var _tryb_myszy_poprzedni: Input.MouseMode = Input.MOUSE_MODE_VISIBLE
+@export_group("Viewmodel Bob & Sway")
+@export var bob_amount: float = 0.012
+@export var bob_speed_factor: float = 1.6
+@export var idle_breath_amount: float = 0.002
+@export var idle_breath_speed: float = 1.5
+@export var sway_amount: float = 0.0015
+@export var sway_max: float = 0.12
+@export var sway_smooth: float = 10.0
 
-var _pasek: Array[Item] = []      # co jest przypisane do slotów 1-9 (null = pusty)
-var _hb_ostatni: int = -1         # ostatnio wybrany slot paska
-var _hb_cel_drop: int = -1        # slot paska pod kursorem podczas przeciągania
+@export_group("Wall Pullback")
+@export_flags_3d_physics var wall_collision_mask: int = 1
+@export var object_length: float = 0.5
+@export var wall_margin: float = 0.05
+@export var max_pullback: float = 0.6
+@export var pullback_smooth: float = 14.0
+@export var pullback_tilt_deg: float = 15.0
+@export var wall_dimming: float = 0.0
+
+var _slots: Array[Node3D] = []
+var _handlers: Array[HeldItem] = []
+var _base_positions: Array[Vector3] = []
+var _was_available: Array[bool] = []
+var _active_idx: int = -1
+var _switching: bool = false
+var _prev_mouse_mode: Input.MouseMode = Input.MOUSE_MODE_VISIBLE
+
+var _hotbar: Array[Item] = []
+var _last_hotbar_idx: int = -1
+var _drop_target_idx: int = -1
 var _inv: Node
 
-var _napis: Label
-var _tween_napisu: Tween
+# Viewmodel motion & wall pullback state
+var _base_transform: Transform3D
+var _pullback_ray: RayCast3D
+var _bob_time: float = 0.0
+var _breath_time: float = 0.0
+var _bob_offset: Vector3 = Vector3.ZERO
+var _sway_rot: Vector3 = Vector3.ZERO
+var _mouse_delta: Vector2 = Vector2.ZERO
+var _wall_dim_current: float = 1.0
 
+# HUD nodes
+var _label: Label
+var _label_tween: Tween
 var _hud: CanvasLayer
-var _hb_margines: MarginContainer
-var _hb_rzad: HBoxContainer
-var _hb_sloty: Array[Dictionary] = []   # {"root", "tlo", "ikona", "nazwa", "numer", "ilosc"}
+var _hb_margin: MarginContainer
+var _hb_row: HBoxContainer
+var _hb_slots: Array[Dictionary] = []
 var _font: Font
-var _st_zwykly: StyleBoxFlat
-var _st_aktywny: StyleBoxFlat
-var _st_cel: StyleBoxFlat
+var _st_normal: StyleBoxFlat
+var _st_active: StyleBoxFlat
+var _st_drop: StyleBoxFlat
 
 
 func _ready() -> void:
 	add_to_group(GRUPA)
 	if gracz == null:
-		gracz = _znajdz_gracza()
-	if gracz == null:
-		push_warning("reka_przedmiotow: nie znaleziono gracza (CharacterBody3D)")
-
+		gracz = _find_player()
 	_inv = get_node_or_null("/root/Inventory")
-	if _inv == null:
-		push_warning("reka_przedmiotow: brak autoloadu 'Inventory'")
+	_hotbar.resize(HOTBAR_SIZE)
+	_base_transform = transform
 
-	_pasek.resize(ROZMIAR_PASKA)
-
-	for dziecko in get_children():
-		if not (dziecko is Node3D):
+	for child in get_children():
+		if not (child is Node3D):
 			continue
-		var obsluga := _znajdz_obsluge(dziecko)
-		if obsluga == null:
-			push_warning("reka_przedmiotow: slot '%s' nie ma przedmiotu z metodą czy_dostepny() (nie da się go wyjąć)" % dziecko.name)
-		_sloty.append(dziecko)
-		_obslugi.append(obsluga)
-		_poz.append(dziecko.position)
-		_byl_dostepny.append(false)
-		dziecko.visible = false
-		if obsluga != null and obsluga.has_method("unequip"):
-			obsluga.call("unequip")
+		var handler := _find_handler(child)
+		if handler == null:
+			push_warning("RekaPrzedmiotow: child '%s' has no HeldItem script." % child.name)
+			continue
+		handler.owner_player = gracz
+		_slots.append(child)
+		_handlers.append(handler)
+		_base_positions.append(child.position)
+		_was_available.append(false)
+		child.visible = false
+		handler.unequip()
 
 	visible = false
-	_zbuduj_napis()
-	_zbuduj_pasek()
+	_setup_pullback_ray()
+	_build_name_label()
+	_build_hotbar()
 	if _inv != null:
-		_inv.zmieniono.connect(_po_zmianie_ekwipunku)
+		_inv.zmieniono.connect(_on_inventory_changed)
 
 
-func _znajdz_gracza() -> CharacterBody3D:
+func _find_player() -> CharacterBody3D:
 	var n := get_parent()
 	while n != null:
 		if n is CharacterBody3D:
@@ -104,391 +124,397 @@ func _znajdz_gracza() -> CharacterBody3D:
 	return null
 
 
-func _znajdz_obsluge(wezel: Node) -> Node:
-	if wezel.has_method("czy_dostepny"):
-		return wezel
-	for dziecko in wezel.get_children():
-		var znaleziony := _znajdz_obsluge(dziecko)
-		if znaleziony != null:
-			return znaleziony
+func _find_handler(node: Node) -> HeldItem:
+	if node is HeldItem:
+		return node as HeldItem
+	for child in node.get_children():
+		var found := _find_handler(child)
+		if found != null:
+			return found
 	return null
 
 
-# ---------- Pomocnicze ----------
+func _setup_pullback_ray() -> void:
+	var cam := get_parent() as Node3D
+	if cam == null:
+		return
+	_pullback_ray = RayCast3D.new()
+	_pullback_ray.collision_mask = wall_collision_mask
+	_pullback_ray.collide_with_areas = false
+	_pullback_ray.collide_with_bodies = true
+	_pullback_ray.target_position = Vector3(0.0, 0.0, -(absf(position.z) + object_length + wall_margin))
+	cam.add_child.call_deferred(_pullback_ray)
+	if gracz is CollisionObject3D:
+		_pullback_ray.add_exception(gracz as CollisionObject3D)
 
-func _to_samo(a: Item, b: Item) -> bool:
+
+# ---------- Public Queries (Used by Lowca / Poczytalnosc / External Scripts) ----------
+
+func get_active_held_item() -> HeldItem:
+	return _handlers[_active_idx] if (_active_idx >= 0 and _active_idx < _handlers.size()) else null
+
+
+func get_active_light_source() -> HeldItem:
+	var active := get_active_held_item()
+	return active if (active != null and active.is_emitting_light()) else null
+
+
+func wyposaz_obsluge(handler: HeldItem) -> void:
+	var idx := _handlers.find(handler)
+	if idx >= 0 and handler.czy_dostepny():
+		_select_slot_index(idx)
+
+
+# ---------- Selection & Equipping ----------
+
+func _is_same(a: Item, b: Item) -> bool:
 	if a == null or b == null:
 		return false
-	if a == b:
-		return true
-	return a.resource_path != "" and a.resource_path == b.resource_path
+	return a == b or (a.resource_path != "" and a.resource_path == b.resource_path)
 
 
-func _item_obslugi(i: int) -> Item:
-	var o = _obslugi[i]
-	if o == null:
-		return null
-	return o.get("item") as Item
-
-
-# Indeks modelu w ręku (dziecko tego węzła) dla danego Itemu, -1 = brak modelu
-func _indeks_dla(item: Item) -> int:
+func _index_for_item(item: Item) -> int:
 	if item == null:
 		return -1
-	for i in _sloty.size():
-		if _to_samo(_item_obslugi(i), item):
+	for i in _handlers.size():
+		if _is_same(_handlers[i].item, item):
 			return i
 	return -1
 
 
-func _item_z_ekwipunku(z: int) -> Item:
-	if _inv == null or z < 0 or z >= _inv.sloty.size():
-		return null
-	var slot = _inv.sloty[z]
-	return null if slot == null else slot.item
+func _sync_state_to_inventory(idx: int) -> void:
+	if _inv == null or idx < 0 or idx >= _handlers.size():
+		return
+	var handler := _handlers[idx]
+	var slot = _inv.find_slot(handler.item)
+	if slot != null:
+		slot.state = handler.get_state()
 
 
-func _dostepny(i: int) -> bool:
-	var o = _obslugi[i]
-	return o != null and bool(o.call("czy_dostepny"))
+func _hide_slot(idx: int) -> void:
+	_sync_state_to_inventory(idx)
+	_handlers[idx].unequip()
+	_slots[idx].visible = false
+	_slots[idx].position = _base_positions[idx]
 
 
-func _moze_schowac(i: int) -> bool:
-	var o = _obslugi[i]
-	return o == null or not o.has_method("mozna_schowac") or bool(o.call("mozna_schowac"))
+func _show_slot(idx: int) -> void:
+	var state: Dictionary = {}
+	if _inv != null:
+		var slot = _inv.find_slot(_handlers[idx].item)
+		if slot != null:
+			state = slot.state
+	_slots[idx].position = _base_positions[idx] + Vector3(0.0, -opuszczenie, 0.0)
+	_slots[idx].visible = true
+	_handlers[idx].equip(state)
 
 
-func _moze_sterowac() -> bool:
+func _tween_slot(node: Node3D, target: Vector3) -> void:
+	if czas_zmiany <= 0.0:
+		node.position = target
+		return
+	var tw := create_tween()
+	tw.tween_property(node, "position", target, czas_zmiany).set_trans(Tween.TRANS_SINE)
+	await tw.finished
+
+
+func _select_slot_index(idx: int) -> void:
+	if _switching or idx == _active_idx or idx >= _slots.size():
+		return
+	if _active_idx >= 0 and not _handlers[_active_idx].mozna_schowac():
+		return
+
+	_switching = true
+	if _active_idx >= 0:
+		await _tween_slot(_slots[_active_idx], _base_positions[_active_idx] + Vector3(0.0, -opuszczenie, 0.0))
+		_hide_slot(_active_idx)
+		_active_idx = -1
+
+	if idx >= 0 and _handlers[idx].czy_dostepny():
+		_show_slot(idx)
+		_active_idx = idx
+		await _tween_slot(_slots[idx], _base_positions[idx])
+		_show_item_name(idx)
+
+	_switching = false
+	_refresh_hotbar()
+	zmieniono_przedmiot.emit(_active_idx)
+
+
+func _holster_immediately() -> void:
+	if _active_idx < 0:
+		return
+	_hide_slot(_active_idx)
+	_active_idx = -1
+	_refresh_hotbar()
+	zmieniono_przedmiot.emit(-1)
+
+
+func _select_hotbar_slot(h: int) -> void:
+	if h < 0 or h >= HOTBAR_SIZE:
+		return
+	var idx := _index_for_item(_hotbar[h])
+	if idx < 0 or not _handlers[idx].czy_dostepny():
+		return
+	if idx == _active_idx:
+		_last_hotbar_idx = -1
+		_select_slot_index(-1)
+	else:
+		_last_hotbar_idx = h
+		_select_slot_index(idx)
+
+
+func _cycle_hotbar(dir: int) -> void:
+	if _switching:
+		return
+	var available: Array[int] = []
+	for h in HOTBAR_SIZE:
+		var idx := _index_for_item(_hotbar[h])
+		if idx >= 0 and _handlers[idx].czy_dostepny():
+			available.append(h)
+	if available.is_empty():
+		return
+
+	var current := _get_active_hotbar_idx()
+	var pos := available.find(current)
+	var next_h := (available[0] if dir > 0 else available[-1]) if pos < 0 else available[posmod(pos + dir, available.size())]
+	if next_h != current:
+		_select_hotbar_slot(next_h)
+
+
+func _get_active_hotbar_idx() -> int:
+	if _active_idx < 0:
+		return -1
+	var item := _handlers[_active_idx].item
+	if item == null:
+		return -1
+	if _last_hotbar_idx >= 0 and _is_same(_hotbar[_last_hotbar_idx], item):
+		return _last_hotbar_idx
+	for h in HOTBAR_SIZE:
+		if _is_same(_hotbar[h], item):
+			return h
+	return -1
+
+
+# ---------- Dropping (G) ----------
+
+func _drop_active_item() -> void:
+	if _switching or gracz == null or _inv == null or _active_idx < 0:
+		return
+	var handler := _handlers[_active_idx]
+	if not handler.mozna_schowac() or handler.item == null:
+		return
+
+	var state := handler.get_state()
+	if handler.item.wyrzuc(gracz, state):
+		_inv.usun_item(handler.item, 1)
+
+
+# ---------- Loop, Motion & Input ----------
+
+func _on_inventory_changed() -> void:
+	for h in HOTBAR_SIZE:
+		if _hotbar[h] != null and not _inv.ma(_hotbar[h]):
+			_hotbar[h] = null
+	_refresh_hotbar()
+
+
+func _auto_assign(idx: int) -> void:
+	var item := _handlers[idx].item
+	if item == null:
+		return
+	for h in HOTBAR_SIZE:
+		if _is_same(_hotbar[h], item):
+			return
+	for h in HOTBAR_SIZE:
+		if _hotbar[h] == null:
+			_hotbar[h] = item
+			_refresh_hotbar()
+			_select_hotbar_slot(h)
+			return
+
+
+func _can_control() -> bool:
 	if gracz == null:
 		return false
-	if gracz.call("is_dead"):
-		return false
-	if gracz.call("_inventory_open"):
-		return false
-	if gracz.get("kontrola_zablokowana"):
-		return false
-	return true
+	return not bool(gracz.call("is_dead")) and not bool(gracz.call("_inventory_open")) and not bool(gracz.get("kontrola_zablokowana"))
 
 
-# Czy właśnie oglądasz przedmiot w podglądzie 3D (okno z inventory_ui.gd)
-func _podglad_otwarty() -> bool:
+func _is_inspect_open() -> bool:
 	if gracz == null:
 		return false
 	var ui = gracz.get("inventory_ui")
 	if ui == null:
 		return false
-	var podglad = ui.get("_podglad")
-	return podglad != null and bool(podglad.get("otwarty"))
+	var preview = ui.get("_podglad")
+	return preview != null and bool(preview.get("otwarty"))
 
 
-# Który slot paska odpowiada aktualnie trzymanemu przedmiotowi (-1 = żaden)
-func _hb_aktywny() -> int:
-	if _aktywny < 0:
-		return -1
-	var item := _item_obslugi(_aktywny)
-	if item == null:
-		return -1
-	if _hb_ostatni >= 0 and _to_samo(_pasek[_hb_ostatni], item):
-		return _hb_ostatni
-	for h in ROZMIAR_PASKA:
-		if _to_samo(_pasek[h], item):
-			return h
-	return -1
+func _process(delta: float) -> void:
+	if not _switching:
+		for i in _slots.size():
+			var avail := _handlers[i].czy_dostepny()
+			var prev := _was_available[i]
+			_was_available[i] = avail
+			if avail and not prev and auto_przypisz_nowe:
+				_auto_assign(i)
+			elif not avail and i == _active_idx:
+				_holster_immediately()
 
+	var show_hand := _active_idx >= 0 or _switching
+	if visible != show_hand:
+		visible = show_hand
 
-func wyposaz_obsluge(obsluga: Node) -> void:
-	var i := _obslugi.find(obsluga)
-	if i >= 0 and _dostepny(i):
-		_wybierz(i)
-
-
-# ---------- Wyjmowanie / chowanie ----------
-
-func _ukryj_slot(i: int) -> void:
-	var o = _obslugi[i]
-	if o != null and o.has_method("unequip"):
-		o.call("unequip")
-	_sloty[i].visible = false
-	_sloty[i].position = _poz[i]
-
-
-func _pokaz_slot(i: int) -> void:
-	_sloty[i].position = _poz[i] + Vector3(0.0, -opuszczenie, 0.0)
-	_sloty[i].visible = true
-	var o = _obslugi[i]
-	if o != null and o.has_method("equip"):
-		o.call("equip")
-
-
-func _animuj(wezel: Node3D, cel: Vector3) -> void:
-	if czas_zmiany <= 0.0:
-		wezel.position = cel
-		return
-	var tw := create_tween()
-	tw.tween_property(wezel, "position", cel, czas_zmiany).set_trans(Tween.TRANS_SINE)
-	await tw.finished
-
-
-func _wybierz(indeks: int) -> void:
-	if _w_zmianie or indeks == _aktywny:
-		return
-	if indeks >= _sloty.size():
-		return
-	if _aktywny >= 0 and not _moze_schowac(_aktywny):
-		return
-
-	_w_zmianie = true
-
-	if _aktywny >= 0:
-		await _animuj(_sloty[_aktywny], _poz[_aktywny] + Vector3(0.0, -opuszczenie, 0.0))
-		_ukryj_slot(_aktywny)
-		_aktywny = -1
-
-	if indeks >= 0 and _dostepny(indeks):
-		_pokaz_slot(indeks)
-		_aktywny = indeks
-		await _animuj(_sloty[indeks], _poz[indeks])
-		_pokaz_napis(indeks)
-
-	_w_zmianie = false
-	_odswiez_pasek()
-	zmieniono_przedmiot.emit(_aktywny)
-
-
-func _schowaj_natychmiast() -> void:
-	if _aktywny < 0:
-		return
-	_ukryj_slot(_aktywny)
-	_aktywny = -1
-	_odswiez_pasek()
-	zmieniono_przedmiot.emit(-1)
-
-
-# Wybór slotu paska (klawisze 1-9): ten sam slot drugi raz = schowaj
-func _wybierz_pasek(h: int) -> void:
-	if h < 0 or h >= ROZMIAR_PASKA:
-		return
-	var idx := _indeks_dla(_pasek[h])
-	if idx < 0 or not _dostepny(idx):
-		return
-	if idx == _aktywny:
-		_hb_ostatni = -1
-		_wybierz(-1)
-	else:
-		_hb_ostatni = h
-		_wybierz(idx)
-
-
-func _przewin(kierunek: int) -> void:
-	if _w_zmianie:
-		return
-	var lista: Array[int] = []
-	for h in ROZMIAR_PASKA:
-		var idx := _indeks_dla(_pasek[h])
-		if idx >= 0 and _dostepny(idx):
-			lista.append(h)
-	if lista.is_empty():
-		return
-	var obecny := _hb_aktywny()
-	var pozycja := lista.find(obecny)
-	var nowy: int
-	if pozycja < 0:
-		nowy = lista[0] if kierunek > 0 else lista[lista.size() - 1]
-	else:
-		nowy = lista[posmod(pozycja + kierunek, lista.size())]
-	if nowy != obecny:
-		_wybierz_pasek(nowy)
-
-
-# ---------- Wyrzucanie (G) ----------
-
-func _wyrzuc_trzymany() -> void:
-	if _w_zmianie or gracz == null or _inv == null:
-		return
-
-	var item: Item = null
-	if _aktywny >= 0:
-		item = _item_obslugi(_aktywny)
-	else:
-		item = _latarka_w_rece()
-	if item == null:
-		return
-
-	# usuwamy z ekwipunku tylko wtedy, gdy model faktycznie pojawił się na ziemi
-	if item.wyrzuc(gracz):
-		_inv.usun_item(item, 1)
-
-
-# Latarka (poza paskiem) też jest "w ręku", gdy jest odblokowana i widoczna
-func _latarka_w_rece() -> Item:
-	var latarka = gracz.get("flashlight")
-	var reka = gracz.get("held_root")
-	if latarka == null or reka == null or not latarka.unlocked or not reka.visible:
-		return null
-	for slot in _inv.sloty:
-		if slot != null and slot.item != null and slot.item.jest_latarka:
-			return slot.item
-	return null
-
-
-# ---------- Pętla i wejście ----------
-
-func _po_zmianie_ekwipunku() -> void:
-	# przedmiot, którego już nie ma w ekwipunku, znika z paska
-	for h in ROZMIAR_PASKA:
-		if _pasek[h] != null and not _inv.ma(_pasek[h]):
-			_pasek[h] = null
-	_odswiez_pasek()
-
-
-func _auto_przypisz(i: int) -> void:
-	var item := _item_obslugi(i)
-	if item == null:
-		return
-	for h in ROZMIAR_PASKA:
-		if _to_samo(_pasek[h], item):
-			return
-	for h in ROZMIAR_PASKA:
-		if _pasek[h] == null:
-			_pasek[h] = item
-			_odswiez_pasek()
-			_wybierz_pasek(h)
-			return
-
-
-func _process(_delta: float) -> void:
-	if not _w_zmianie:
-		for i in _sloty.size():
-			var teraz := _dostepny(i)
-			var wczesniej: bool = _byl_dostepny[i]
-			_byl_dostepny[i] = teraz
-			if teraz and not wczesniej and auto_przypisz_nowe:
-				_auto_przypisz(i)
-			elif not teraz and i == _aktywny:
-				_schowaj_natychmiast()
-
-	var chce_widoczna := _aktywny >= 0 or _w_zmianie
-	if visible != chce_widoczna:
-		visible = chce_widoczna
-		if chce_widoczna and gracz != null:
-			gracz.set_process(true)
+	if visible:
+		_update_viewmodel_motion(delta)
 
 	if _hud != null:
-		var pokaz := pasek_widoczny
+		var show_hud := pasek_widoczny
 		if gracz != null:
 			if bool(gracz.call("is_dead")):
-				pokaz = false
+				show_hud = false
 			elif pasek_tylko_w_ekwipunku and not bool(gracz.call("_inventory_open")):
-				pokaz = false
-		# na czas oglądania przedmiotu pasek znika, żeby nie zasłaniał legendy
-		if _podglad_otwarty():
-			pokaz = false
-		if _hud.visible != pokaz:
-			_hud.visible = pokaz
+				show_hud = false
+		if _is_inspect_open():
+			show_hud = false
+		_hud.visible = show_hud
 
-	_tryb_myszy_poprzedni = Input.mouse_mode
+	_prev_mouse_mode = Input.mouse_mode
+
+
+func _update_viewmodel_motion(delta: float) -> void:
+	var smooth := 1.0 - exp(-sway_smooth * delta)
+	var is_moving := gracz != null and bool(gracz.get("_moving"))
+	var h_speed := float(gracz.get("_h_speed")) if gracz != null else 0.0
+
+	var target_bob := Vector3.ZERO
+	if is_moving:
+		_bob_time += delta * h_speed * bob_speed_factor
+		target_bob = Vector3(cos(_bob_time) * bob_amount, sin(_bob_time * 2.0) * bob_amount * 0.7, 0.0)
+	else:
+		_breath_time += delta
+		target_bob = Vector3(0.0, sin(_breath_time * idle_breath_speed) * idle_breath_amount, 0.0)
+
+	var target_sway := Vector3(
+		clampf(_mouse_delta.y * sway_amount, -sway_max, sway_max),
+		clampf(_mouse_delta.x * sway_amount, -sway_max, sway_max),
+		0.0
+	)
+	_bob_offset = _bob_offset.lerp(target_bob, smooth)
+	_sway_rot = _sway_rot.lerp(target_sway, smooth)
+	_mouse_delta = Vector2.ZERO
+
+	# Wall pullback
+	var pullback := 0.0
+	if _pullback_ray != null and is_instance_valid(_pullback_ray) and _pullback_ray.is_colliding():
+		var local_hit := _pullback_ray.to_local(_pullback_ray.get_collision_point())
+		var needed := absf(position.z) + object_length + wall_margin
+		pullback = clampf(needed - absf(local_hit.z), 0.0, max_pullback)
+
+	var ratio := pullback / maxf(max_pullback, 0.001)
+	var tilt := Basis(Vector3.RIGHT, deg_to_rad(-pullback_tilt_deg * ratio))
+	var sway_basis := Basis.from_euler(_sway_rot)
+	var offset := Vector3(0.0, -0.05 * ratio, pullback) + _bob_offset
+	var target_xform := _base_transform * Transform3D(tilt * sway_basis, offset)
+	transform = transform.interpolate_with(target_xform, 1.0 - exp(-pullback_smooth * delta))
+
+	if wall_dimming > 0.0 and _active_idx >= 0:
+		_wall_dim_current = lerpf(_wall_dim_current, 1.0 - wall_dimming * ratio, smooth)
+		_handlers[_active_idx].set_wall_dim_factor(_wall_dim_current)
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _moze_sterowac():
+	if not _can_control():
+		return
+
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_mouse_delta += event.relative
 		return
 
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k: int = event.physical_keycode
-		var idx := KLAWISZE_SLOTOW.find(k)
-		if idx >= 0 and idx < ROZMIAR_PASKA:
-			_wybierz_pasek(idx)
+		var idx := SLOT_KEYS.find(k)
+		if idx >= 0 and idx < HOTBAR_SIZE:
+			_select_hotbar_slot(idx)
 		elif k == klawisz_chowania:
-			_wybierz(-1)
+			_select_slot_index(-1)
 		elif k == klawisz_wyrzutu:
-			_wyrzuc_trzymany()
+			_drop_active_item()
 		return
 
 	if event is InputEventMouseButton and event.pressed and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		if kolko_myszy and event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			_przewin(-1)
+			_cycle_hotbar(-1)
 		elif kolko_myszy and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_przewin(1)
-		elif event.button_index == MOUSE_BUTTON_LEFT:
-			if _tryb_myszy_poprzedni != Input.MOUSE_MODE_CAPTURED:
-				return
-			if _aktywny >= 0 and not _w_zmianie:
-				var o = _obslugi[_aktywny]
-				if o != null and o.has_method("uzyj_glowny"):
-					o.call("uzyj_glowny")
-					get_viewport().set_input_as_handled()
+			_cycle_hotbar(1)
+		elif event.button_index == MOUSE_BUTTON_LEFT and _prev_mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			if _active_idx >= 0 and not _switching:
+				_handlers[_active_idx].uzyj_glowny()
+				get_viewport().set_input_as_handled()
+		elif event.button_index == MOUSE_BUTTON_RIGHT and _prev_mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			if _active_idx >= 0 and not _switching:
+				_handlers[_active_idx].use_secondary()
+				get_viewport().set_input_as_handled()
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_DRAG_END and _hb_cel_drop != -1:
-		_hb_cel_drop = -1
-		_odswiez_pasek()
+	if what == NOTIFICATION_DRAG_END and _drop_target_idx != -1:
+		_drop_target_idx = -1
+		_refresh_hotbar()
 
 
-# ---------- Napis z nazwą przedmiotu ----------
+# ---------- Item Name Toast & Hotbar HUD ----------
 
-func _zbuduj_napis() -> void:
-	var warstwa := CanvasLayer.new()
-	warstwa.layer = 2
-	add_child(warstwa)
+func _build_name_label() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 2
+	add_child(layer)
 
-	_napis = Label.new()
-	_napis.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	_napis.offset_top = -200.0
-	_napis.offset_bottom = -160.0
-	_napis.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_napis.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_napis.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_napis.add_theme_font_size_override("font_size", 22)
-	_napis.add_theme_color_override("font_outline_color", Color.BLACK)
-	_napis.add_theme_constant_override("outline_size", 6)
-	_napis.modulate.a = 0.0
-	warstwa.add_child(_napis)
+	_label = Label.new()
+	_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_label.offset_top = -200.0
+	_label.offset_bottom = -160.0
+	_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_label.add_theme_font_size_override("font_size", 22)
+	_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_label.add_theme_constant_override("outline_size", 6)
+	_label.modulate.a = 0.0
+	layer.add_child(_label)
 
 
-func _pokaz_napis(i: int) -> void:
-	if not pokaz_nazwe or _napis == null:
+func _show_item_name(idx: int) -> void:
+	if not pokaz_nazwe or _label == null:
 		return
-	var nazwa: String = _sloty[i].name
-	var o = _obslugi[i]
-	if o != null:
-		var wlasna = o.get("nazwa_przedmiotu")
-		if wlasna != null and str(wlasna) != "":
-			nazwa = str(wlasna)
-
-	var h := _hb_aktywny()
-	var numer := str(h + 1) if h >= 0 else "-"
-	_napis.text = "[%s]  %s" % [numer, nazwa]
-	_napis.modulate.a = 1.0
-	if _tween_napisu != null and _tween_napisu.is_valid():
-		_tween_napisu.kill()
-	_tween_napisu = create_tween()
-	_tween_napisu.tween_interval(1.2)
-	_tween_napisu.tween_property(_napis, "modulate:a", 0.0, 0.5)
+	var h := _get_active_hotbar_idx()
+	_label.text = "[%s]  %s" % [str(h + 1) if h >= 0 else "-", _handlers[idx].get_display_name()]
+	_label.modulate.a = 1.0
+	if _label_tween != null and _label_tween.is_valid():
+		_label_tween.kill()
+	_label_tween = create_tween()
+	_label_tween.tween_interval(1.2)
+	_label_tween.tween_property(_label, "modulate:a", 0.0, 0.5)
 
 
-# ---------- Pasek 9 slotów (HUD) ----------
-
-func _styl(tlo: Color, ramka: Color) -> StyleBoxFlat:
+func _make_style(bg: Color, border: Color) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
-	s.bg_color = tlo
-	s.border_color = ramka
+	s.bg_color = bg
+	s.border_color = border
 	s.anti_aliasing = false
 	return s
 
 
-func _zbuduj_pasek() -> void:
+func _build_hotbar() -> void:
 	var f := SystemFont.new()
-	f.font_names = PackedStringArray(
-		["Georgia", "Palatino Linotype", "Times New Roman", "DejaVu Serif", "serif"])
+	f.font_names = PackedStringArray(["Georgia", "Palatino Linotype", "Times New Roman", "DejaVu Serif", "serif"])
 	f.font_weight = 600
 	_font = f
 
-	_st_zwykly = _styl(COL_TLO, COL_RAMKA)
-	_st_aktywny = _styl(COL_AKTYWNY_TLO, COL_AKTYWNY_RAMKA)
-	_st_cel = _styl(COL_CEL_TLO, COL_CEL_RAMKA)
+	_st_normal = _make_style(COL_BG, COL_BORDER)
+	_st_active = _make_style(COL_ACTIVE_BG, COL_ACTIVE_BORDER)
+	_st_drop = _make_style(COL_DROP_BG, COL_DROP_BORDER)
 
-	# layer 4: nad ekwipunkiem (3), żeby dało się upuszczać na pasek przedmioty z ekwipunku
 	_hud = CanvasLayer.new()
 	_hud.layer = 4
 	add_child(_hud)
@@ -498,214 +524,194 @@ func _zbuduj_pasek() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud.add_child(root)
 
-	_hb_margines = MarginContainer.new()
-	_hb_margines.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_hb_margines.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(_hb_margines)
+	_hb_margin = MarginContainer.new()
+	_hb_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hb_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_hb_margin)
 
-	var kolumna := VBoxContainer.new()
-	kolumna.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hb_margines.add_child(kolumna)
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hb_margin.add_child(col)
 
-	var odstep := Control.new()
-	odstep.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	odstep.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	kolumna.add_child(odstep)
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(spacer)
 
-	_hb_rzad = HBoxContainer.new()
-	_hb_rzad.alignment = BoxContainer.ALIGNMENT_CENTER
-	_hb_rzad.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	kolumna.add_child(_hb_rzad)
+	_hb_row = HBoxContainer.new()
+	_hb_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_hb_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(_hb_row)
 
-	for i in ROZMIAR_PASKA:
-		_hb_sloty.append(_zrob_slot_paska(i))
+	for i in HOTBAR_SIZE:
+		_hb_slots.append(_make_hotbar_slot(i))
 
-	_uklad_paska()
-	get_viewport().size_changed.connect(_uklad_paska)
-	_odswiez_pasek()
+	_layout_hotbar()
+	get_viewport().size_changed.connect(_layout_hotbar)
+	_refresh_hotbar()
 
 
-func _zrob_etykiete(kolor: Color, h_align: HorizontalAlignment, v_align: VerticalAlignment) -> Label:
+func _make_label(color: Color, h_align: HorizontalAlignment, v_align: VerticalAlignment) -> Label:
 	var l := Label.new()
 	l.horizontal_alignment = h_align
 	l.vertical_alignment = v_align
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	l.add_theme_font_override("font", _font)
-	l.add_theme_color_override("font_color", kolor)
+	l.add_theme_color_override("font_color", color)
 	l.add_theme_color_override("font_outline_color", Color.BLACK)
 	l.add_theme_constant_override("outline_size", 4)
 	return l
 
 
-func _zrob_slot_paska(i: int) -> Dictionary:
+func _make_hotbar_slot(i: int) -> Dictionary:
 	var r := Control.new()
 	r.mouse_filter = Control.MOUSE_FILTER_STOP
-	r.gui_input.connect(_hb_input.bind(i))
-	r.mouse_exited.connect(_hb_wyjscie.bind(i))
-	r.set_drag_forwarding(_hb_drag.bind(i), _hb_can_drop.bind(i), _hb_drop.bind(i))
-	_hb_rzad.add_child(r)
+	r.gui_input.connect(_on_hb_input.bind(i))
+	r.mouse_exited.connect(_on_hb_exit.bind(i))
+	r.set_drag_forwarding(_on_hb_drag.bind(i), _on_hb_can_drop.bind(i), _on_hb_drop.bind(i))
+	_hb_row.add_child(r)
 
-	var tlo := Panel.new()
-	tlo.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tlo.add_theme_stylebox_override("panel", _st_zwykly)
-	r.add_child(tlo)
+	var bg := Panel.new()
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bg.add_theme_stylebox_override("panel", _st_normal)
+	r.add_child(bg)
 
-	var ikona := TextureRect.new()
-	ikona.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	ikona.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	ikona.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	r.add_child(ikona)
+	var icon := TextureRect.new()
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r.add_child(icon)
 
-	# nazwa tekstem, gdy przedmiot nie ma ikony
-	var nazwa := _zrob_etykiete(COL_TEKST, HORIZONTAL_ALIGNMENT_CENTER, VERTICAL_ALIGNMENT_CENTER)
-	nazwa.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	r.add_child(nazwa)
+	var name_lbl := _make_label(COL_TEXT, HORIZONTAL_ALIGNMENT_CENTER, VERTICAL_ALIGNMENT_CENTER)
+	name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	r.add_child(name_lbl)
 
-	var numer := _zrob_etykiete(COL_TEKST_CICHY, HORIZONTAL_ALIGNMENT_LEFT, VERTICAL_ALIGNMENT_TOP)
-	numer.text = str(i + 1)
-	r.add_child(numer)
+	var num_lbl := _make_label(COL_TEXT_DIM, HORIZONTAL_ALIGNMENT_LEFT, VERTICAL_ALIGNMENT_TOP)
+	num_lbl.text = str(i + 1)
+	r.add_child(num_lbl)
 
-	var ilosc := _zrob_etykiete(COL_TEKST, HORIZONTAL_ALIGNMENT_RIGHT, VERTICAL_ALIGNMENT_BOTTOM)
-	r.add_child(ilosc)
+	var count_lbl := _make_label(COL_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, VERTICAL_ALIGNMENT_BOTTOM)
+	r.add_child(count_lbl)
 
-	return {"root": r, "tlo": tlo, "ikona": ikona, "nazwa": nazwa, "numer": numer, "ilosc": ilosc}
+	return {"root": r, "bg": bg, "icon": icon, "name": name_lbl, "num": num_lbl, "count": count_lbl}
 
 
-# Rozmiary liczone z wysokości okna (przelicza się przy zmianie rozdzielczości)
-func _uklad_paska() -> void:
-	if _hb_rzad == null:
+func _layout_hotbar() -> void:
+	if _hb_row == null:
 		return
 	var vp := get_viewport().get_visible_rect().size
 	var s := clampi(int(minf(vp.y * 0.075, vp.x * 0.06)), 40, 96)
 
-	_hb_margines.add_theme_constant_override("margin_bottom", int(vp.y * 0.03))
-	_hb_rzad.add_theme_constant_override("separation", maxi(int(s * 0.08), 3))
+	_hb_margin.add_theme_constant_override("margin_bottom", int(vp.y * 0.03))
+	_hb_row.add_theme_constant_override("separation", maxi(int(s * 0.08), 3))
 
-	var ramka := maxi(int(s / 40.0), 1)
-	for st in [_st_zwykly, _st_aktywny, _st_cel]:
-		st.set_border_width_all(ramka)
+	var border := maxi(int(s / 40.0), 1)
+	for st in [_st_normal, _st_active, _st_drop]:
+		st.set_border_width_all(border)
 		st.set_corner_radius_all(maxi(int(s * 0.04), 2))
 
 	var pad := int(s * 0.14)
-	var pad_mały := int(s * 0.06)
-	var font_maly := clampi(int(s * 0.2), 10, 22)
-	for sl in _hb_sloty:
+	var pad_sm := int(s * 0.06)
+	var font_sm := clampi(int(s * 0.2), 10, 22)
+	for sl in _hb_slots:
 		(sl["root"] as Control).custom_minimum_size = Vector2(s, s)
-		(sl["tlo"] as Control).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		(sl["ikona"] as Control).set_anchors_and_offsets_preset(
-				Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, pad)
-		(sl["nazwa"] as Label).set_anchors_and_offsets_preset(
-				Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, pad_mały)
-		(sl["nazwa"] as Label).add_theme_font_size_override("font_size", font_maly)
-		for klucz in ["numer", "ilosc"]:
-			var l := sl[klucz] as Label
-			l.set_anchors_and_offsets_preset(
-					Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, pad_mały)
-			l.add_theme_font_size_override("font_size", font_maly)
+		(sl["bg"] as Control).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		(sl["icon"] as Control).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, pad)
+		(sl["name"] as Label).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, pad_sm)
+		(sl["name"] as Label).add_theme_font_size_override("font_size", font_sm)
+		for key in ["num", "count"]:
+			var l := sl[key] as Label
+			l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, pad_sm)
+			l.add_theme_font_size_override("font_size", font_sm)
 
 
-func _odswiez_pasek() -> void:
-	if _hb_sloty.is_empty():
+func _refresh_hotbar() -> void:
+	if _hb_slots.is_empty():
 		return
-	var aktywny := _hb_aktywny()
-	for h in ROZMIAR_PASKA:
-		var sl: Dictionary = _hb_sloty[h]
-		var item: Item = _pasek[h]
-		var ikona := sl["ikona"] as TextureRect
-		var nazwa := sl["nazwa"] as Label
-		var ilosc := sl["ilosc"] as Label
+	var active := _get_active_hotbar_idx()
+	for h in HOTBAR_SIZE:
+		var sl: Dictionary = _hb_slots[h]
+		var item: Item = _hotbar[h]
+		var icon := sl["icon"] as TextureRect
+		var name_lbl := sl["name"] as Label
+		var count_lbl := sl["count"] as Label
 
 		if item == null:
-			ikona.texture = null
-			nazwa.text = ""
-			ilosc.text = ""
+			icon.texture = null
+			name_lbl.text = ""
+			count_lbl.text = ""
 		else:
-			ikona.texture = item.ikona
-			nazwa.text = item.nazwa if item.ikona == null else ""
-			var ile: int = _inv.ile(item) if _inv != null else 1
-			ilosc.text = ("x%d" % ile) if ile > 1 else ""
+			icon.texture = item.ikona
+			name_lbl.text = item.nazwa if item.ikona == null else ""
+			var count: int = _inv.ile(item) if _inv != null else 1
+			count_lbl.text = ("x%d" % count) if count > 1 else ""
 
-		var st: StyleBoxFlat = _st_zwykly
-		if h == _hb_cel_drop:
-			st = _st_cel
-		elif h == aktywny:
-			st = _st_aktywny
-		(sl["tlo"] as Panel).add_theme_stylebox_override("panel", st)
+		var st := _st_drop if h == _drop_target_idx else (_st_active if h == active else _st_normal)
+		(sl["bg"] as Panel).add_theme_stylebox_override("panel", st)
 
 
-func _zrob_podglad_drag(item: Item) -> Control:
-	var podglad := Control.new()
-	var rozm := 64.0
+func _on_hb_input(event: InputEvent, h: int) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT and _hotbar[h] != null:
+		_hotbar[h] = null
+		_refresh_hotbar()
+
+
+func _on_hb_exit(h: int) -> void:
+	if _drop_target_idx == h:
+		_drop_target_idx = -1
+		_refresh_hotbar()
+
+
+func _on_hb_drag(_pos: Vector2, h: int) -> Variant:
+	var item := _hotbar[h]
+	if item == null:
+		return null
+	var preview := Control.new()
 	if item.ikona != null:
 		var tr := TextureRect.new()
 		tr.texture = item.ikona
 		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tr.size = Vector2(rozm, rozm)
+		tr.size = Vector2(64, 64)
 		tr.position = -tr.size * 0.5
 		tr.modulate = Color(1, 1, 1, 0.85)
-		podglad.add_child(tr)
-	else:
-		var l := _zrob_etykiete(COL_TEKST, HORIZONTAL_ALIGNMENT_CENTER, VERTICAL_ALIGNMENT_CENTER)
-		l.text = item.nazwa
-		podglad.add_child(l)
-	return podglad
-
-
-# ---------- Pasek: mysz i przeciąganie ----------
-
-func _hb_input(event: InputEvent, h: int) -> void:
-	# PPM na slocie (przy otwartym ekwipunku) czyści przypisanie
-	if event is InputEventMouseButton and event.pressed \
-			and event.button_index == MOUSE_BUTTON_RIGHT and _pasek[h] != null:
-		_pasek[h] = null
-		_odswiez_pasek()
-
-
-func _hb_wyjscie(h: int) -> void:
-	if _hb_cel_drop == h:
-		_hb_cel_drop = -1
-		_odswiez_pasek()
-
-
-func _hb_drag(_poz_kursora: Vector2, h: int) -> Variant:
-	var item := _pasek[h]
-	if item == null:
-		return null
-	(_hb_sloty[h]["root"] as Control).set_drag_preview(_zrob_podglad_drag(item))
+		preview.add_child(tr)
+	(_hb_slots[h]["root"] as Control).set_drag_preview(preview)
 	return {"hb": h}
 
 
-func _hb_can_drop(_poz_kursora: Vector2, dane: Variant, h: int) -> bool:
+func _on_hb_can_drop(_pos: Vector2, data: Variant, h: int) -> bool:
 	var ok := false
-	if dane is Dictionary:
-		if dane.has("hb"):
-			ok = int(dane["hb"]) != h
-		elif dane.has("z"):
-			# z ekwipunku da się przypisać tylko przedmiot, który ma model w ręku
-			ok = _indeks_dla(_item_z_ekwipunku(int(dane["z"]))) >= 0
-	if ok and _hb_cel_drop != h:
-		_hb_cel_drop = h
-		_odswiez_pasek()
+	if data is Dictionary:
+		if data.has("hb"):
+			ok = int(data["hb"]) != h
+		elif data.has("z"):
+			var z := int(data["z"])
+			var slot = _inv.sloty[z] if (_inv != null and z >= 0 and z < _inv.sloty.size()) else null
+			ok = slot != null and _index_for_item(slot.item) >= 0
+	if ok and _drop_target_idx != h:
+		_drop_target_idx = h
+		_refresh_hotbar()
 	return ok
 
 
-func _hb_drop(_poz_kursora: Vector2, dane: Variant, h: int) -> void:
-	if not (dane is Dictionary):
+func _on_hb_drop(_pos: Vector2, data: Variant, h: int) -> void:
+	if not (data is Dictionary):
 		return
-	if dane.has("hb"):
-		var z := int(dane["hb"])
-		var tmp: Item = _pasek[z]
-		_pasek[z] = _pasek[h]
-		_pasek[h] = tmp
-	elif dane.has("z"):
-		var item := _item_z_ekwipunku(int(dane["z"]))
-		if _indeks_dla(item) < 0:
+	if data.has("hb"):
+		var from := int(data["hb"])
+		var tmp: Item = _hotbar[from]
+		_hotbar[from] = _hotbar[h]
+		_hotbar[h] = tmp
+	elif data.has("z"):
+		var z := int(data["z"])
+		var slot = _inv.sloty[z] if (_inv != null and z >= 0 and z < _inv.sloty.size()) else null
+		if slot == null or _index_for_item(slot.item) < 0:
 			return
-		for i in ROZMIAR_PASKA:   # jeden przedmiot = jeden slot
-			if _to_samo(_pasek[i], item):
-				_pasek[i] = null
-		_pasek[h] = item
-	_hb_cel_drop = -1
-	_odswiez_pasek()
+		for i in HOTBAR_SIZE:
+			if _is_same(_hotbar[i], slot.item):
+				_hotbar[i] = null
+		_hotbar[h] = slot.item
+	_drop_target_idx = -1
+	_refresh_hotbar()

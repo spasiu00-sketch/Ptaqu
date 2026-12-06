@@ -1,156 +1,144 @@
 class_name Item
 extends Resource
+## Pure data definition for any inventory item (.tres).
+## Handles metadata, generic inventory-menu usage, and 3D world dropping.
 
-const ODLEGLOSC_RZUTU := 1.0
-const MARGINES_SCIANY := 0.3
-const ZASIEG_HALASU_WYRZUCENIA := 5.0   # upuszczenie przedmiotu słychać z tej odległości
+const DROP_DISTANCE := 1.0
+const WALL_MARGIN := 0.3
+const DROP_NOISE_RADIUS := 5.0
 
-@export var nazwa: String = "Przedmiot"
+@export var nazwa: String = "Item"
 @export_multiline var opis: String = ""
 @export var ikona: Texture2D
 @export var stackowalny: bool = false
 @export_range(1, 99) var max_stack: int = 1
 @export var uzywalny: bool = false
-@export var laduje_baterie: float = 0.0
 
-@export_group("Wyrzucanie")
-@export var scena_swiata: PackedScene
-@export var jest_latarka: bool = false
+@export_group("World Representation")
+@export_file("*.tscn") var world_scene_path: String = ""
 
 var szablon: Node3D = null
 
 
-func uzyj(gracz: Node) -> bool:
-	if not uzywalny or gracz == null:
+## Generic inventory-menu use: delegates to any node in group "item_use_handlers"
+## (such as an equipped Flashlight accepting batteries, or player health/sanity handlers).
+func uzyj(player: Node) -> bool:
+	if not uzywalny or player == null:
 		return false
-	if laduje_baterie > 0.0:
-		# bez typu Flashlight, żeby nie tworzyć cyklu Item <-> Flashlight
-		var latarka = gracz.get("flashlight")
-		if latarka != null and latarka.battery < latarka.max_battery:
-			latarka.charge_battery(laduje_baterie)
+	for handler in player.get_tree().get_nodes_in_group("item_use_handlers"):
+		if handler.has_method("try_consume_inventory_item") and handler.call("try_consume_inventory_item", self):
 			return true
 	return false
 
 
-func wyrzuc(gracz: Node3D) -> bool:
-	if gracz == null:
+## Instantiates a fresh 3D model from world_scene_path (or cached template fallback).
+func instantiate_world_scene() -> Node3D:
+	if world_scene_path != "" and ResourceLoader.exists(world_scene_path):
+		var packed := load(world_scene_path) as PackedScene
+		if packed != null:
+			return packed.instantiate() as Node3D
+	if szablon != null and is_instance_valid(szablon):
+		return szablon.duplicate() as Node3D
+	return null
+
+
+## Spawns the item's 3D world scene in front of the player with preserved instance state.
+func wyrzuc(player: Node3D, item_state: Dictionary = {}) -> bool:
+	if player == null:
 		return false
 
-	var bateria := -1.0
-	if jest_latarka:
-		var latarka = gracz.get("flashlight")
-		if latarka != null:
-			if latarka.is_busy:
-				return false
-			bateria = latarka.battery
-
-	var instancja: Node3D = null
-	if scena_swiata != null:
-		instancja = scena_swiata.instantiate() as Node3D
-	elif szablon != null and is_instance_valid(szablon):
-		instancja = szablon.duplicate() as Node3D
-
-	if instancja == null:
-		push_warning("Item '%s': brak modelu do wyrzucenia (ustaw 'Scena Swiata' albo najpierw podnieś przedmiot z ziemi)" % nazwa)
+	var instance := instantiate_world_scene()
+	if instance == null:
+		push_warning("Item '%s': missing 'world_scene_path' (or cached template) for dropping." % nazwa)
 		return false
 
-	var bryly := _znajdz_bryly(instancja)
-	var punkt := _znajdz_miejsce(gracz, not bryly.is_empty())
-	gracz.get_tree().current_scene.add_child(instancja)
-	instancja.global_rotation.y = gracz.global_rotation.y
-	instancja.global_position = punkt
-	_ustaw_na_punkcie(instancja, punkt)
+	var bodies := _find_rigid_bodies(instance)
+	var drop_pos := _find_drop_point(player, not bodies.is_empty())
 
-	if not _ustaw_przedmiot(instancja, bateria, instancja):
-		push_warning("Item '%s': w modelu nie znaleziono przedmiot.gd, nie da się go podnieść" % nazwa)
+	player.get_tree().current_scene.add_child(instance)
+	instance.global_rotation.y = player.global_rotation.y
+	instance.global_position = drop_pos
+	_align_bottom_to_point(instance, drop_pos)
 
-	_nadaj_ped(gracz, bryly)
-	Halas.zrob(gracz, punkt, ZASIEG_HALASU_WYRZUCENIA)
+	if not _inject_pickup_data(instance, item_state, instance):
+		push_warning("Item '%s': spawned scene has no WorldPickup script; cannot be picked back up." % nazwa)
 
-	if jest_latarka and gracz.has_method("schowaj_latarke"):
-		gracz.call("schowaj_latarke")
+	_apply_throw_impulse(player, bodies)
+	Halas.zrob(player, drop_pos, DROP_NOISE_RADIUS)
 	return true
 
 
-func _znajdz_bryly(korzen: Node) -> Array[RigidBody3D]:
-	var wynik: Array[RigidBody3D] = []
-	if korzen is RigidBody3D:
-		wynik.append(korzen as RigidBody3D)
-	for w in korzen.find_children("*", "RigidBody3D", true, false):
-		wynik.append(w as RigidBody3D)
-	return wynik
+func _find_rigid_bodies(root: Node) -> Array[RigidBody3D]:
+	var result: Array[RigidBody3D] = []
+	if root is RigidBody3D:
+		result.append(root as RigidBody3D)
+	for child in root.find_children("*", "RigidBody3D", true, false):
+		result.append(child as RigidBody3D)
+	return result
 
 
-# Lekki rzut do przodu + prędkość gracza + losowy obrót
-func _nadaj_ped(gracz: Node3D, bryly: Array[RigidBody3D]) -> void:
-	if bryly.is_empty():
+func _apply_throw_impulse(player: Node3D, bodies: Array[RigidBody3D]) -> void:
+	if bodies.is_empty():
 		return
-	var przod: Vector3 = -gracz.global_transform.basis.z
-	przod.y = 0.0
-	przod = przod.normalized()
-	var v_gracza := (gracz as CharacterBody3D).velocity if gracz is CharacterBody3D else Vector3.ZERO
-	for b in bryly:
-		b.sleeping = false
-		b.linear_velocity = przod * 2.0 + Vector3.UP * 1.0 + v_gracza
-		b.angular_velocity = Vector3(randf_range(-3.0, 3.0), randf_range(-3.0, 3.0), randf_range(-3.0, 3.0))
+	var forward := -player.global_transform.basis.z
+	forward.y = 0.0
+	forward = forward.normalized()
+	var player_vel := (player as CharacterBody3D).velocity if player is CharacterBody3D else Vector3.ZERO
+	for body in bodies:
+		body.sleeping = false
+		body.linear_velocity = forward * 2.0 + Vector3.UP + player_vel
+		body.angular_velocity = Vector3(randf_range(-3.0, 3.0), randf_range(-3.0, 3.0), randf_range(-3.0, 3.0))
 
 
-func _ustaw_przedmiot(wezel: Node, bateria: float, korzen: Node) -> bool:
-	if wezel.has_method("ustaw_wyrzucony"):
-		wezel.ustaw_wyrzucony(self, bateria, korzen)
+func _inject_pickup_data(node: Node, item_state: Dictionary, root: Node) -> bool:
+	if node.has_method("configure_dropped"):
+		node.configure_dropped(self, item_state, root)
 		return true
-	for dziecko in wezel.get_children():
-		if _ustaw_przedmiot(dziecko, bateria, korzen):
+	for child in node.get_children():
+		if _inject_pickup_data(child, item_state, root):
 			return true
 	return false
 
 
-# w_powietrzu = true: punkt na wysokości ~klatki piersiowej, przedmiot spada sam
-func _znajdz_miejsce(gracz: Node3D, w_powietrzu: bool = false) -> Vector3:
-	var swiat := gracz.get_world_3d().direct_space_state
-	var kamera := gracz.get_viewport().get_camera_3d()
-	var glowa: Vector3 = kamera.global_position if kamera != null else gracz.global_position + Vector3.UP * 1.5
+func _find_drop_point(player: Node3D, in_midair: bool) -> Vector3:
+	var space := player.get_world_3d().direct_space_state
+	var cam := player.get_viewport().get_camera_3d()
+	var origin := cam.global_position if cam != null else player.global_position + Vector3.UP * 1.5
 
-	var przod: Vector3 = -gracz.global_transform.basis.z
-	przod.y = 0.0
-	przod = przod.normalized()
+	var forward := -player.global_transform.basis.z
+	forward.y = 0.0
+	forward = forward.normalized()
 
-	var wyklucz: Array[RID] = []
-	if gracz is CollisionObject3D:
-		wyklucz.append((gracz as CollisionObject3D).get_rid())
+	var exclude: Array[RID] = []
+	if player is CollisionObject3D:
+		exclude.append((player as CollisionObject3D).get_rid())
 
-	var dystans := ODLEGLOSC_RZUTU
-	var q_sciana := PhysicsRayQueryParameters3D.create(glowa, glowa + przod * ODLEGLOSC_RZUTU)
-	q_sciana.exclude = wyklucz
-	var sciana := swiat.intersect_ray(q_sciana)
-	if not sciana.is_empty():
-		dystans = maxf(glowa.distance_to(sciana["position"]) - MARGINES_SCIANY, 0.2)
+	var dist := DROP_DISTANCE
+	var wall_query := PhysicsRayQueryParameters3D.create(origin, origin + forward * DROP_DISTANCE)
+	wall_query.exclude = exclude
+	var wall_hit := space.intersect_ray(wall_query)
+	if not wall_hit.is_empty():
+		dist = maxf(origin.distance_to(wall_hit["position"]) - WALL_MARGIN, 0.2)
 
-	var punkt := glowa + przod * dystans
-	if w_powietrzu:
-		return punkt + Vector3.DOWN * 0.4
+	var target := origin + forward * dist
+	if in_midair:
+		return target + Vector3.DOWN * 0.4
 
-	var q_podloga := PhysicsRayQueryParameters3D.create(punkt, punkt + Vector3.DOWN * 4.0)
-	q_podloga.exclude = wyklucz
-	var podloga := swiat.intersect_ray(q_podloga)
-	if podloga.is_empty():
-		return gracz.global_position + przod * dystans
-	return podloga["position"]
+	var floor_query := PhysicsRayQueryParameters3D.create(target, target + Vector3.DOWN * 4.0)
+	floor_query.exclude = exclude
+	var floor_hit := space.intersect_ray(floor_query)
+	return floor_hit["position"] if not floor_hit.is_empty() else player.global_position + forward * dist
 
 
-# Przesuwa cały model tak, by jego środek (XZ) był w 'punkt', a spód leżał na podłodze.
-func _ustaw_na_punkcie(korzen: Node3D, punkt: Vector3) -> void:
-	var aabb := AABB()
-	var jest := false
-	for m in korzen.find_children("*", "GeometryInstance3D", true, false):
-		var g := m as GeometryInstance3D
-		var a: AABB = g.global_transform * g.get_aabb()
-		aabb = a if not jest else aabb.merge(a)
-		jest = true
-	if not jest:
+func _align_bottom_to_point(root: Node3D, point: Vector3) -> void:
+	var combined := AABB()
+	var has_bounds := false
+	for node in root.find_children("*", "GeometryInstance3D", true, false):
+		var geom := node as GeometryInstance3D
+		var box: AABB = geom.global_transform * geom.get_aabb()
+		combined = box if not has_bounds else combined.merge(box)
+		has_bounds = true
+	if not has_bounds:
 		return
-	var srodek := aabb.get_center()
-	korzen.global_position += Vector3(
-			punkt.x - srodek.x,
-			punkt.y - aabb.position.y,
-			punkt.z - srodek.z)
+	var center := combined.get_center()
+	root.global_position += Vector3(point.x - center.x, point.y - combined.position.y, point.z - center.z)

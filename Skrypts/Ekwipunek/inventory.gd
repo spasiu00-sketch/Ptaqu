@@ -1,5 +1,5 @@
 extends Node
-# Autoload "Inventory" (Project Settings -> Globals -> Autoload).
+## Global 20-slot Inventory Autoload. Persists across scene transitions.
 
 signal zmieniono
 
@@ -9,13 +9,15 @@ const ROZMIAR := 20
 class Slot:
 	var item: Item
 	var ilosc: int
+	var state: Dictionary = {}
 
-	func _init(p_item: Item, p_ilosc: int) -> void:
+	func _init(p_item: Item, p_ilosc: int, p_state: Dictionary = {}) -> void:
 		item = p_item
 		ilosc = p_ilosc
+		state = p_state.duplicate()
 
 
-var sloty: Array[Slot] = []   # pusty slot = null
+var sloty: Array[Slot] = []
 
 
 func _ready() -> void:
@@ -23,14 +25,11 @@ func _ready() -> void:
 	sloty.fill(null)
 
 
-# Czyści cały ekwipunek (autoload przeżywa przeładowanie sceny)
 func reset() -> void:
 	sloty.fill(null)
 	zmieniono.emit()
 
 
-# Przenosi przedmiot ze slotu 'z' do 'do': pusty cel = przeniesienie,
-# ten sam przedmiot = scalenie stosów (do limitu), inny = zamiana miejscami
 func przenies(z: int, do: int) -> void:
 	if z == do or z < 0 or z >= ROZMIAR or do < 0 or do >= ROZMIAR:
 		return
@@ -39,12 +38,12 @@ func przenies(z: int, do: int) -> void:
 	if a == null:
 		return
 
-	if b != null and _to_samo(a.item, b.item):
-		var wolne := _max_w_slocie(a.item) - b.ilosc
-		if wolne > 0:
-			var ile_przenosimy := mini(wolne, a.ilosc)
-			b.ilosc += ile_przenosimy
-			a.ilosc -= ile_przenosimy
+	if b != null and is_same_item(a.item, b.item):
+		var space := _max_per_slot(a.item) - b.ilosc
+		if space > 0:
+			var moved := mini(space, a.ilosc)
+			b.ilosc += moved
+			a.ilosc -= moved
 			if a.ilosc <= 0:
 				sloty[z] = null
 			zmieniono.emit()
@@ -55,75 +54,64 @@ func przenies(z: int, do: int) -> void:
 	zmieniono.emit()
 
 
-func _max_w_slocie(item: Item) -> int:
+func _max_per_slot(item: Item) -> int:
 	return item.max_stack if item.stackowalny else 1
 
 
-# Ten sam przedmiot = ten sam obiekt albo ten sam plik .tres
-func _to_samo(a: Item, b: Item) -> bool:
+func is_same_item(a: Item, b: Item) -> bool:
 	if a == null or b == null:
 		return false
-	if a == b:
-		return true
-	return a.resource_path != "" and a.resource_path == b.resource_path
+	return a == b or (a.resource_path != "" and a.resource_path == b.resource_path)
 
 
-# Czy cała podana ilość zmieści się w ekwipunku
 func ma_miejsce(item: Item, ilosc: int = 1) -> bool:
 	if item == null:
 		return false
-	var na_slot := _max_w_slocie(item)
-	var wolne := 0
+	var per_slot := _max_per_slot(item)
+	var free_space := 0
 	for slot in sloty:
 		if slot == null:
-			wolne += na_slot
-		elif _to_samo(slot.item, item):
-			wolne += maxi(na_slot - slot.ilosc, 0)
-	return wolne >= ilosc
+			free_space += per_slot
+		elif is_same_item(slot.item, item):
+			free_space += maxi(per_slot - slot.ilosc, 0)
+	return free_space >= ilosc
 
 
-# Dodaje wszystko albo nic. Zwraca false, gdy brak miejsca.
-func dodaj(item: Item, ilosc: int = 1) -> bool:
+func dodaj(item: Item, ilosc: int = 1, state: Dictionary = {}) -> bool:
 	if item == null or ilosc <= 0 or not ma_miejsce(item, ilosc):
 		return false
-	var na_slot := _max_w_slocie(item)
+	var per_slot := _max_per_slot(item)
 
-	# najpierw dokładamy do istniejących stacków
-	for slot in sloty:
-		if ilosc <= 0:
-			break
-		if slot != null and _to_samo(slot.item, item) and slot.ilosc < na_slot:
-			var dodane := mini(na_slot - slot.ilosc, ilosc)
-			slot.ilosc += dodane
-			ilosc -= dodane
+	if item.stackowalny:
+		for slot in sloty:
+			if ilosc <= 0:
+				break
+			if slot != null and is_same_item(slot.item, item) and slot.ilosc < per_slot:
+				var added := mini(per_slot - slot.ilosc, ilosc)
+				slot.ilosc += added
+				ilosc -= added
 
-	# reszta do pustych slotów
 	for i in ROZMIAR:
 		if ilosc <= 0:
 			break
 		if sloty[i] == null:
-			var dodane := mini(na_slot, ilosc)
-			sloty[i] = Slot.new(item, dodane)
-			ilosc -= dodane
+			var added := mini(per_slot, ilosc)
+			sloty[i] = Slot.new(item, added, state)
+			ilosc -= added
 
 	zmieniono.emit()
 	return true
 
 
 func usun(indeks: int, ilosc: int = 1) -> void:
-	if indeks < 0 or indeks >= ROZMIAR:
+	if indeks < 0 or indeks >= ROZMIAR or sloty[indeks] == null:
 		return
-	var slot: Slot = sloty[indeks]
-	if slot == null:
-		return
-	slot.ilosc -= ilosc
-	if slot.ilosc <= 0:
+	sloty[indeks].ilosc -= ilosc
+	if sloty[indeks].ilosc <= 0:
 		sloty[indeks] = null
 	zmieniono.emit()
 
 
-# Usuwa podaną ilość danego przedmiotu z dowolnych slotów (od końca).
-# Zwraca false i nic nie usuwa, gdy gracz ma go za mało.
 func usun_item(item: Item, ilosc: int = 1) -> bool:
 	if item == null or ilosc <= 0 or ile(item) < ilosc:
 		return false
@@ -131,19 +119,26 @@ func usun_item(item: Item, ilosc: int = 1) -> bool:
 		if ilosc <= 0:
 			break
 		var slot: Slot = sloty[i]
-		if slot != null and _to_samo(slot.item, item):
-			var zabrane := mini(slot.ilosc, ilosc)
-			usun(i, zabrane)
-			ilosc -= zabrane
+		if slot != null and is_same_item(slot.item, item):
+			var removed := mini(slot.ilosc, ilosc)
+			usun(i, removed)
+			ilosc -= removed
 	return true
 
 
-func ile(item: Item) -> int:
-	var suma := 0
+func find_slot(item: Item) -> Slot:
 	for slot in sloty:
-		if slot != null and _to_samo(slot.item, item):
-			suma += slot.ilosc
-	return suma
+		if slot != null and is_same_item(slot.item, item):
+			return slot
+	return null
+
+
+func ile(item: Item) -> int:
+	var total := 0
+	for slot in sloty:
+		if slot != null and is_same_item(slot.item, item):
+			total += slot.ilosc
+	return total
 
 
 func ma(item: Item) -> bool:

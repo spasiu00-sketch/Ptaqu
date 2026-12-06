@@ -10323,7 +10323,7 @@ _subresources={
 },
 "mixamo_com_003": {
 "save_to_file/enabled": true,
-"save_to_file/fallback_path": "res://Animations/mixamo_com_003.res",
+"save_to_file/fallback_path": "res://Animations/Hero_jump.res",
 "save_to_file/keep_custom_tracks": "",
 "save_to_file/path": "uid://do65qfdtmrira",
 "settings/loop_mode": 0,

@@ -1,53 +1,62 @@
+class_name HeldItem
 extends Node3D
-# Dowolny przedmiot trzymany w ręku (aparat, łyżka, klucz...).
-# Wisi na korzeniu modelu, który jest dzieckiem węzła "Reka" (patrz reka_przedmiot.gd).
-# Przedmiot jest dostępny, gdy gracz ma w ekwipunku Item z pola "Item"
-# (albo gdy zaznaczone "Zawsze Dostepny", przydatne do testów).
-#
-# LPM = użycie: dźwięk, animacja, błysk światła (np. flesz aparatu) i sygnał "uzyto".
-# Własne zachowanie dodasz, podpinając się pod sygnał: $Aparat.uzyto.connect(...)
-# Po schowaniu przedmiotu model wraca do pozy spoczynkowej (także po przerwanej animacji).
+## Generic base class for any 3D item held in the player's hand rig (RekaPrzedmiotow).
 
 signal uzyto
 
-@export var nazwa_przedmiotu: String = "Przedmiot"   # pokazuje się po wyjęciu z kieszeni
-@export var item: Item                               # ten sam plik .tres, który podnosisz z ziemi
+@export var nazwa_przedmiotu: String = ""
+@export var item: Item
 @export var zawsze_dostepny: bool = false
+@export var consume_on_use: bool = false
 
-@export_group("Użycie (LPM)")
-@export var odstep: float = 0.5                      # minimalny czas między użyciami (s)
-@export var dzwiek: AudioStream
-@export var glosnosc_db: float = 0.0
-@export var anim_player: AnimationPlayer             # puste = pierwszy AnimationPlayer w tym modelu
-@export var animacja: StringName = &""               # puste = bez animacji
-@export var blysk: Light3D                           # np. OmniLight3D jako flesz (domyślnie wyłączony)
-@export var blysk_czas: float = 0.08
+@export_group("Primary Use (LMB)")
+@export var cooldown: float = 0.5
+@export var use_sound: AudioStream
+@export var volume_db: float = 0.0
+@export var anim_player: AnimationPlayer
+@export var use_animation: StringName = &""
+@export var flash_light: Light3D
+@export var flash_duration: float = 0.08
 
+var owner_player: CharacterBody3D
 var _sfx: AudioStreamPlayer
-var _wyposazony: bool = false
-var _gotowy_od_ms: int = 0                           # do kiedy trwa przerwa między użyciami
-var _tween_blysku: Tween
-var _poza: Dictionary = {}                           # węzeł Node3D -> Transform3D w spoczynku
+var _equipped: bool = false
+var _next_use_ms: int = 0
+var _flash_tween: Tween
+var _rest_poses: Dictionary = {}
 
 
 func _ready() -> void:
 	_sfx = AudioStreamPlayer.new()
-	_sfx.volume_db = glosnosc_db
+	_sfx.volume_db = volume_db
 	add_child(_sfx)
 
 	if anim_player == null:
-		var playery := find_children("*", "AnimationPlayer", true, false)
-		if not playery.is_empty():
-			anim_player = playery[0] as AnimationPlayer
-	if blysk != null:
-		blysk.visible = false
+		var players := find_children("*", "AnimationPlayer", true, false)
+		if not players.is_empty():
+			anim_player = players[0] as AnimationPlayer
+	if flash_light != null:
+		flash_light.visible = false
 
-	# pozę zapisujemy dla dzieci (sam korzeń przesuwa reka_przedmiot.gd)
-	for w in find_children("*", "Node3D", true, false):
-		_poza[w] = (w as Node3D).transform
+	_disable_collisions(self)
+	for child in find_children("*", "Node3D", true, false):
+		_rest_poses[child] = (child as Node3D).transform
+	_on_held_ready()
 
 
-# ---------- Interfejs dla reka_przedmiot.gd ----------
+func _on_held_ready() -> void:
+	pass
+
+
+func _disable_collisions(node: Node) -> void:
+	if node is CollisionObject3D:
+		node.collision_layer = 0
+		node.collision_mask = 0
+	for child in node.get_children():
+		_disable_collisions(child)
+
+
+# ---------- HandController Contract ----------
 
 func czy_dostepny() -> bool:
 	if zawsze_dostepny:
@@ -58,64 +67,115 @@ func czy_dostepny() -> bool:
 	return inv != null and bool(inv.ma(item))
 
 
-func equip() -> void:
-	_wyposazony = true
+func equip(state: Dictionary = {}) -> void:
+	_equipped = true
+	_on_equip(state)
 
 
 func unequip() -> void:
-	_wyposazony = false
+	_equipped = false
 	if anim_player != null:
 		anim_player.stop()
-	_wylacz_blysk()
-	_przywroc_poze()
+	_stop_flash()
+	restore_rest_pose()
+	_on_unequip()
 
 
 func mozna_schowac() -> bool:
 	return true
 
 
-func uzyj_glowny() -> void:
-	if not _wyposazony:
-		return
-	var teraz := Time.get_ticks_msec()
-	if teraz < _gotowy_od_ms:
-		return
-	_gotowy_od_ms = teraz + int(maxf(odstep, 0.05) * 1000.0)
+func get_state() -> Dictionary:
+	return {}
 
-	if dzwiek != null:
-		_sfx.stream = dzwiek
-		_sfx.volume_db = glosnosc_db
+
+func uzyj_glowny() -> void:
+	if not _equipped:
+		return
+	var now := Time.get_ticks_msec()
+	if now < _next_use_ms:
+		return
+	_next_use_ms = now + int(maxf(cooldown, 0.05) * 1000.0)
+
+	if not _on_primary_use():
+		return
+
+	if use_sound != null:
+		_sfx.stream = use_sound
+		_sfx.volume_db = volume_db
 		_sfx.play()
-	if anim_player != null and animacja != &"" and anim_player.has_animation(animacja):
+	if anim_player != null and use_animation != &"" and anim_player.has_animation(use_animation):
 		anim_player.stop()
-		_przywroc_poze()   # kolejne użycie startuje z czystej pozy, nie z środka poprzedniej animacji
-		anim_player.play(animacja)
-	if blysk != null:
-		_zablysnij()
+		restore_rest_pose()
+		anim_player.play(use_animation)
+	if flash_light != null:
+		_trigger_flash()
 
 	uzyto.emit()
+	if consume_on_use and item != null:
+		var inv := get_node_or_null("/root/Inventory")
+		if inv != null:
+			inv.usun_item(item, 1)
 
 
-# ---------- Pomocnicze ----------
-
-func _zablysnij() -> void:
-	blysk.visible = true
-	if _tween_blysku != null and _tween_blysku.is_valid():
-		_tween_blysku.kill()
-	# tween należy do tego węzła: po jego usunięciu nic się już nie odpali
-	_tween_blysku = create_tween()
-	_tween_blysku.tween_interval(maxf(blysk_czas, 0.01))
-	_tween_blysku.tween_callback(_wylacz_blysk)
+func use_secondary() -> void:
+	if _equipped:
+		_on_secondary_use()
 
 
-func _wylacz_blysk() -> void:
-	if _tween_blysku != null and _tween_blysku.is_valid():
-		_tween_blysku.kill()
-	if blysk != null and is_instance_valid(blysk):
-		blysk.visible = false
+func notify_wall_proximity(ratio: float) -> void:
+	_on_wall_proximity_changed(ratio)
 
 
-func _przywroc_poze() -> void:
-	for w in _poza:
-		if is_instance_valid(w):
-			(w as Node3D).transform = _poza[w]
+# ---------- Virtual Overrides for Subclasses ----------
+
+func _on_equip(_state: Dictionary) -> void:
+	pass
+
+
+func _on_unequip() -> void:
+	pass
+
+
+func _on_primary_use() -> bool:
+	if item != null and owner_player != null:
+		return item.uzyj(owner_player)
+	return true
+
+
+func _on_secondary_use() -> void:
+	pass
+
+
+func _on_wall_proximity_changed(_ratio: float) -> void:
+	pass
+
+
+# ---------- Helpers ----------
+
+func get_display_name() -> String:
+	if nazwa_przedmiotu != "":
+		return nazwa_przedmiotu
+	return item.nazwa if item != null else name
+
+
+func _trigger_flash() -> void:
+	flash_light.visible = true
+	if _flash_tween != null and _flash_tween.is_valid():
+		_flash_tween.kill()
+	_flash_tween = create_tween()
+	_flash_tween.tween_interval(maxf(flash_duration, 0.01))
+	_flash_tween.tween_callback(_stop_flash)
+
+
+func _stop_flash() -> void:
+	if _flash_tween != null and _flash_tween.is_valid():
+		_flash_tween.kill()
+	if flash_light != null and is_instance_valid(flash_light):
+		flash_light.visible = false
+
+
+func restore_rest_pose() -> void:
+	for node in _rest_poses:
+		if is_instance_valid(node):
+			(node as Node3D).transform = _rest_poses[node]

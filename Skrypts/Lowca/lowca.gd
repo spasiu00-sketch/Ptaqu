@@ -1,62 +1,46 @@
 class_name Lowca
-extends CharacterBody3D
-# Wróg z AI: patroluje, słyszy hałas (sprint, kroki, trzaskanie drzwiami, rzucone przedmioty,
-# lądowanie), widzi gracza (zasięg zależy od latarki i kucania), goni, szuka, atakuje
-# i otwiera drzwi (InteraktywnyZawias).
-# Latarka skierowana na wroga przez ~1,5 s ogłusza go na chwilę.
-#
-# USTAWIENIE:
-#  1. Scena: CharacterBody3D (korzeń) z tym skryptem + CollisionShape3D (kapsuła) + Twój model jako dziecko.
-#     Skrypt sam ustawia warstwę kolizji wroga na 2 (żeby nie odpalał triggerów jumpscare.gd).
-#  2. W poziomie: NavigationRegion3D z wypieczoną siatką (drzwi wyłącz z wypiekania, inaczej zablokują ścieżkę).
-#     Bez siatki wróg idzie "na wprost" i ślizga się po ścianach.
-#  3. Patrol: najlepiej TrasaPatrolu (trasa_patrolu.gd) z Marker3D-dziećmi, przypisana w polu 'Trasa'.
-#     Bez trasy: Marker3D w grupie "punkt_patrolu" albo pole 'Punkty Patrolu' (wtedy wybór losowy).
-#  4. Ustaw wroga daleko od startu gracza; budzi się po 'Opoznienie Startu' sekundach.
-#  5. W scenie gracza dodaj Node "HalasGracza" (halas_gracza.gd), żeby wróg słyszał lądowanie.
-#
-# API: wymus_poscig(), uspij(), obudz(), uslysz(pozycja, promien)
-#  hałas z dowolnego miejsca: Halas.zrob(self, global_position, 12.0)
-# Debug: F9 = wymuś pościg (tylko build debug)
+extends Entity3D
+## Stalker Enemy AI: patrols routes/waypoints, hears player movement & world noise (Halas),
+## spots the player via vision cone, chases, searches, attacks, pushes unlocked doors,
+## and can be temporarily stunned by the player's flashlight.
 
-enum Stan { USPIONY, PATROL, SLEDZENIE, POSCIG, SZUKANIE, ATAK, ODPOCZYNEK, OGLUSZONY }
+enum State { ASLEEP, PATROL, INVESTIGATE, CHASE, SEARCH, ATTACK, COOLDOWN, STUNNED }
 
 const AudioLoop := preload("res://Skrypts/MENU/audio_loop.gd")
 
-@export_group("Ogólne")
+@export_group("General")
 @export var aktywny: bool = true
 @export var opoznienie_startu: float = 25.0
-@export var trasa: TrasaPatrolu                          # trasa patrolu (puste = patrol losowy po punktach)
+@export var trasa: TrasaPatrolu
 @export var punkty_patrolu: Array[Node3D] = []
-@export var model: Node3D                               # puste = pierwszy Node3D-dziecko (nie kolizja)
-@export var model_obrot_y: float = 0.0                  # 180, jeśli model patrzy tyłem do kierunku ruchu
-@export_flags_3d_physics var maska_swiata: int = 1
-@export_range(0.0, 1.0, 0.05) var sklonnosc_do_gracza: float = 0.3   # szansa, że patrol (bez trasy) wybierze punkt najbliżej gracza
+@export var model: Node3D
+@export var model_obrot_y: float = 0.0
+@export_range(0.0, 1.0, 0.05) var sklonnosc_do_gracza: float = 0.3
 
-@export_group("Ruch")
+@export_group("Movement")
 @export var predkosc_patrolu: float = 1.6
 @export var predkosc_sledzenia: float = 2.4
-@export var predkosc_poscigu: float = 4.6               # gracz: chód 4.0, sprint 7.0
+@export var predkosc_poscigu: float = 4.6
 @export var przyspieszenie: float = 14.0
 @export var predkosc_obrotu: float = 6.0
-@export var czas_zaklinowania: float = 4.0              # tyle s bez postępu w drodze = wybiera nowy cel (np. zablokowane drzwi)
+@export var czas_zaklinowania: float = 4.0
 
-@export_group("Wzrok")
+@export_group("Vision")
 @export var zasieg_wzroku: float = 10.0
 @export var zasieg_z_latarka: float = 20.0
 @export var mnoznik_kucania: float = 0.5
 @export var kat_widzenia: float = 110.0
 @export var wysokosc_oczu: float = 1.6
-@export var czas_wykrycia: float = 0.6                  # tyle s w pełnym widoku, zanim zacznie gonić
+@export var czas_wykrycia: float = 0.6
 
-@export_group("Słuch")
+@export_group("Hearing")
 @export var zasieg_sprint: float = 16.0
 @export var zasieg_chod: float = 8.0
 @export var zasieg_kucanie: float = 2.5
-@export_range(0.1, 1.0, 0.05) var tlumienie_scian: float = 0.6   # hałas za ścianą słychać w tym ułamku promienia
+@export_range(0.1, 1.0, 0.05) var tlumienie_scian: float = 0.6
 
-@export_group("Pościg i atak")
-@export var czas_zgubienia: float = 6.0                 # tyle s bez widzenia = przechodzi do szukania
+@export_group("Chase & Attack")
+@export var czas_zgubienia: float = 6.0
 @export var czas_szukania: float = 12.0
 @export var zasieg_ataku: float = 1.4
 @export var opoznienie_ciosu: float = 0.45
@@ -66,31 +50,29 @@ const AudioLoop := preload("res://Skrypts/MENU/audio_loop.gd")
 @export var sanity_za_wykrycie: float = 8.0
 @export var sanity_za_cios: float = 10.0
 
-@export_group("Latarka")
+@export_group("Flashlight Stun")
 @export var oslepianie_latarka: bool = true
 @export var czas_do_oglusz: float = 1.5
 @export var czas_ogluszenia: float = 3.0
 @export var zasieg_oslepiania: float = 10.0
 @export var kat_oslepiania: float = 22.0
 
-@export_group("Teleport (gdy gracz uciekł daleko)")
+@export_group("Teleport")
 @export var teleport_gdy_daleko: bool = true
 @export var dystans_teleportu: float = 40.0
 @export var czas_poza_kadrem: float = 15.0
 @export var teleport_min: float = 18.0
 @export var teleport_max: float = 35.0
 
-@export_group("Animacje")
+@export_group("Animations")
 @export var anim_idle: StringName = &"idle"
 @export var anim_chod: StringName = &"walk"
 @export var anim_bieg: StringName = &"run"
 @export var anim_atak: StringName = &"attack"
 @export var anim_blend: float = 0.2
 
-@export_group("Dźwięk")
+@export_group("Audio")
 @export var dzwiek_ambient: AudioStream
-@export var dzwieki_kroki: Array[AudioStream] = []
-@export var krok_dystans: float = 1.6
 @export var dzwiek_wykrycia: AudioStream
 @export var dzwiek_utraty: AudioStream
 @export var dzwiek_ataku: AudioStream
@@ -99,67 +81,67 @@ const AudioLoop := preload("res://Skrypts/MENU/audio_loop.gd")
 @export var unit_size: float = 8.0
 @export var max_dystans_dzwieku: float = 35.0
 
-@export_group("Test")
+@export_group("Debug")
 @export var tryb_testowy: bool = true
 @export var klawisz_testowy: Key = KEY_F9
 @export var debug_stan: bool = false
 
+# Public state referenced externally
 var gracz: Gracz
-var czujnosc: float = 0.0   # 0..1, po dojściu do 1 zaczyna się pościg
+var czujnosc: float = 0.0
 
-var _kamera: Camera3D
-var _stan: Stan = Stan.USPIONY
-var _t_stanu: float = 0.0
+var _camera: Camera3D
+var _state: State = State.ASLEEP
+var _state_timer: float = 0.0
 var _agent: NavigationAgent3D
-var _nav_ok: bool = false
-var _t_nav: float = 0.0
-var _przelicz_t: float = 0.0
-var _g: float = 9.8
+var _nav_ready: bool = false
+var _nav_check_timer: float = 0.0
+var _repath_timer: float = 0.0
 
-var _widzi: bool = false
-var _los: bool = false
-var _dystans: float = 999.0
-var _ostatnia_poz: Vector3 = Vector3.ZERO
-var _bez_widzenia: float = 0.0
-var _czeka: float = 0.0
-var _cel_patrolu: Vector3 = Vector3.ZERO
-var _ma_cel_patrolu: bool = false
-var _czas_celu: float = 0.0
-var _cel_szukania: Vector3 = Vector3.ZERO
-var _zadano: bool = false
-var _opoznienie: float = 0.0
-var _szukaj_t: float = 0.0
-var _slych_cd: float = 0.0
-var _oslep: float = 0.0
-var _odp_oslep: float = 0.0
-var _czas_daleko: float = 0.0
-var _dyst_kroku: float = 0.0
+var _can_see_player: bool = false
+var _has_los: bool = false
+var _dist_to_player: float = 999.0
+var _last_known_pos: Vector3 = Vector3.ZERO
+var _time_without_sight: float = 0.0
+var _wait_timer: float = 0.0
+var _patrol_target: Vector3 = Vector3.ZERO
+var _has_patrol_target: bool = false
+var _patrol_target_timer: float = 0.0
+var _search_target: Vector3 = Vector3.ZERO
+var _attack_dealt: bool = false
+var _wake_delay: float = 0.0
+var _find_player_timer: float = 0.0
+var _hearing_cooldown: float = 0.0
+var _blind_accum: float = 0.0
+var _blind_immunity: float = 0.0
+var _far_offscreen_timer: float = 0.0
 
-# trasa patrolu
-var _idx_trasy: int = -1          # -1 = jeszcze nie wybrano (pierwszy cel = najbliższy punkt)
-var _kier_trasy: int = 1
-var _yaw_postoju: float = 0.0     # kierunek, w jakim wróg doszedł do punktu
-var _kat_postoju: float = 0.0     # zakres rozglądania na tym punkcie (stopnie)
-var _t_rozgl: float = 0.0
+# Patrol route state
+var _route_idx: int = -1
+var _route_dir: int = 1
+var _dwell_yaw: float = 0.0
+var _dwell_scan_angle: float = 0.0
+var _dwell_scan_timer: float = 0.0
 
-var _chce_isc: bool = false          # w tej klatce wróg próbuje dojść do celu
-var _poz_postepu: Vector3 = Vector3.ZERO
-var _t_postepu: float = 0.0
+# Stuck detection
+var _wants_to_move: bool = false
+var _last_progress_pos: Vector3 = Vector3.ZERO
+var _stuck_timer: float = 0.0
 
 var _anim: AnimationPlayer
-var _anim_teraz: StringName = &""
+var _current_anim: StringName = &""
 var _anim_cache: Dictionary = {}
-var _sfx: AudioStreamPlayer3D
-var _sfx_kroki: AudioStreamPlayer3D
-var _amb: AudioStreamPlayer3D
-var _san: Poczytalnosc
+var _sfx_player: AudioStreamPlayer3D
+var _step_player: AudioStreamPlayer3D
+var _ambient_player: AudioStreamPlayer3D
+var _sanity: Poczytalnosc
 
 
-func _ready() -> void:
+func _on_entity_ready() -> void:
+	step_distance = 1.6
 	add_to_group("wrog")
-	_g = float(ProjectSettings.get_setting("physics/3d/default_gravity"))
 	collision_layer = 0
-	collision_mask = maska_swiata
+	collision_mask = world_collision_mask
 
 	_agent = NavigationAgent3D.new()
 	_agent.path_desired_distance = 0.6
@@ -167,429 +149,425 @@ func _ready() -> void:
 	_agent.radius = 0.4
 	add_child(_agent)
 
-	_znajdz_model()
-	_zbuduj_audio()
+	_setup_model()
+	_setup_audio()
 	visible = false
-	_opoznienie = opoznienie_startu
-	_znajdz_gracza.call_deferred()
+	_wake_delay = opoznienie_startu
+	_find_player.call_deferred()
 
 
-func _znajdz_model() -> void:
+func _setup_model() -> void:
 	if model == null:
-		for d in get_children():
-			if d is Node3D and not (d is CollisionShape3D) and not (d is CollisionPolygon3D):
-				model = d as Node3D
+		for child in get_children():
+			if child is Node3D and not (child is CollisionShape3D) and not (child is CollisionPolygon3D):
+				model = child as Node3D
 				break
 	if model != null:
 		model.rotation.y += deg_to_rad(model_obrot_y)
-	var szukaj: Node = model if model != null else self
-	var playery := szukaj.find_children("*", "AnimationPlayer", true, false)
-	if not playery.is_empty():
-		_anim = playery[0] as AnimationPlayer
+
+	var search_root: Node = model if model != null else self
+	var players := search_root.find_children("*", "AnimationPlayer", true, false)
+	if not players.is_empty():
+		_anim = players[0] as AnimationPlayer
 	else:
-		push_warning("Lowca: model nie ma AnimationPlayera, wróg będzie bez animacji")
+		push_warning("Lowca: model lacks an AnimationPlayer; enemy will not animate.")
 
 
-func _znajdz_gracza() -> void:
-	var korzen: Node = get_tree().current_scene
-	if korzen == null:
-		korzen = get_tree().root
-	for n in korzen.find_children("*", "CharacterBody3D", true, false):
-		if n is Gracz:
-			gracz = n as Gracz
+func _find_player() -> void:
+	var root: Node = get_tree().current_scene if get_tree().current_scene != null else get_tree().root
+	for node in root.find_children("*", "CharacterBody3D", true, false):
+		if node is Gracz:
+			gracz = node as Gracz
 			break
 	if gracz == null:
 		return
-	_kamera = gracz.camera
+
+	_camera = gracz.camera
+	_ray_exclusions = [get_rid(), gracz.get_rid()]
 	add_collision_exception_with(gracz)
-	_przelicz_nav()
+	_validate_navigation()
 
 
-# ---------- API ----------
+# ---------- Public API (Preserved for External Callers) ----------
 
 func obudz() -> void:
-	if _stan != Stan.USPIONY:
+	if _state != State.ASLEEP:
 		return
 	visible = true
 	collision_layer = 2
-	_ustaw_stan(Stan.PATROL)
-	if _amb != null and not _amb.playing:
-		_amb.play()
+	_set_state(State.PATROL)
+	if _ambient_player != null and not _ambient_player.playing:
+		_ambient_player.play()
 
 
 func uspij() -> void:
-	_ustaw_stan(Stan.USPIONY)
-	_opoznienie = INF   # bez tego _physics_process budzi wroga w następnej klatce
+	_set_state(State.ASLEEP)
+	_wake_delay = INF
 	visible = false
 	collision_layer = 0
 	velocity = Vector3.ZERO
-	if _amb != null:
-		_amb.stop()
+	if _ambient_player != null:
+		_ambient_player.stop()
 
 
 func wymus_poscig() -> void:
 	if gracz == null:
 		return
 	obudz()
-	_ostatnia_poz = gracz.global_position
-	_zacznij_poscig()
+	_last_known_pos = gracz.global_position
+	_start_chase()
 
 
-# Hałas w punkcie 'poz' o promieniu 'promien' (np. Halas.zrob). Ściany tłumią dźwięk.
 func uslysz(poz: Vector3, promien: float) -> void:
-	if _stan == Stan.USPIONY:
+	if _state == State.ASLEEP:
 		return
-	var d := global_position.distance_to(poz)
-	if d > promien:
+	var dist := global_position.distance_to(poz)
+	if dist > promien:
 		return
-	if d > promien * tlumienie_scian and not _dzwiek_dociera(poz):
+	if dist > promien * tlumienie_scian and not _can_sound_reach(poz):
 		return
-	_uslyszano(poz)
+	_on_noise_heard(poz)
 
 
-func _dzwiek_dociera(poz: Vector3) -> bool:
-	if gracz == null:
-		return true
-	var cel := global_position + Vector3.UP * 1.2
-	var od := poz + Vector3.UP
-	var kier := cel - od
-	var dl := kier.length()
-	if dl < 1.0:
-		return true
-	od += kier / dl * 0.6   # start tuż za źródłem, żeby nie trafić w samo źródło (np. drzwi)
-	var q := PhysicsRayQueryParameters3D.create(od, cel, maska_swiata, [get_rid(), gracz.get_rid()])
-	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
-
-
-# 0..1: jak bardzo wróg zagraża graczowi (czyta to Poczytalnosc)
 func zagrozenie() -> float:
-	if _stan == Stan.USPIONY or gracz == null:
+	if _state == State.ASLEEP or gracz == null:
 		return 0.0
-	if _stan == Stan.POSCIG:
-		return clampf(1.0 - _dystans / 30.0, 0.35, 1.0)
-	if _widzi:
+	if _state == State.CHASE:
+		return clampf(1.0 - _dist_to_player / 30.0, 0.35, 1.0)
+	if _can_see_player:
 		return 0.5
-	if _dystans < 8.0:
+	if _dist_to_player < 8.0:
 		return 0.15
 	return 0.0
 
 
+# ---------- Input & Main Loop ----------
+
 func _unhandled_input(event: InputEvent) -> void:
-	if not tryb_testowy or not OS.is_debug_build():
-		return
-	if event is InputEventKey and event.pressed and not event.echo \
-			and event.physical_keycode == klawisz_testowy:
+	if tryb_testowy and OS.is_debug_build() and event is InputEventKey \
+			and event.pressed and not event.echo and event.physical_keycode == klawisz_testowy:
 		wymus_poscig()
 
 
-# ---------- Pętla ----------
-
 func _physics_process(delta: float) -> void:
 	if gracz == null:
-		_szukaj_t -= delta
-		if _szukaj_t <= 0.0:
-			_szukaj_t = 1.0
-			_znajdz_gracza()
+		_find_player_timer -= delta
+		if _find_player_timer <= 0.0:
+			_find_player_timer = 1.0
+			_find_player()
 		return
 
-	if _stan == Stan.USPIONY:
+	if _state == State.ASLEEP:
 		if aktywny:
-			_opoznienie -= delta
-			if _opoznienie <= 0.0:
+			_wake_delay -= delta
+			if _wake_delay <= 0.0:
 				obudz()
 		return
 
 	if not aktywny or gracz.is_dead():
-		_stop(delta)
-		_grawitacja(delta)
-		move_and_slide()
-		_animuj()
+		stop_horizontal(przyspieszenie * 1.5, delta)
+		apply_gravity(delta, true)
+		step_entity_physics(delta)
+		_update_animation()
 		return
 
-	_t_nav -= delta
-	if _t_nav <= 0.0:
-		_t_nav = 2.0
-		_przelicz_nav()
+	_nav_check_timer -= delta
+	if _nav_check_timer <= 0.0:
+		_nav_check_timer = 2.0
+		_validate_navigation()
 
-	_grawitacja(delta)
-	_t_stanu += delta
-	_zmysly(delta)
-	_latarka_oslepia(delta)
-	_sprawdz_sluch(delta)
-	_aktualizuj_czujnosc(delta)
+	apply_gravity(delta, true)
+	_state_timer += delta
+	_update_senses(delta)
+	_update_flashlight_stun(delta)
+	_update_hearing(delta)
+	_update_alertness(delta)
 
-	_chce_isc = false
-	match _stan:
-		Stan.PATROL:
-			_stan_patrol(delta)
-		Stan.SLEDZENIE:
-			_stan_sledzenie(delta)
-		Stan.POSCIG:
-			_stan_poscig(delta)
-		Stan.SZUKANIE:
-			_stan_szukanie(delta)
-		Stan.ATAK:
-			_stan_atak(delta)
-		Stan.ODPOCZYNEK:
-			_stan_odpoczynek(delta)
-		Stan.OGLUSZONY:
-			_stan_ogluszony(delta)
+	_wants_to_move = false
+	match _state:
+		State.PATROL:
+			_process_patrol(delta)
+		State.INVESTIGATE:
+			_process_investigate(delta)
+		State.CHASE:
+			_process_chase(delta)
+		State.SEARCH:
+			_process_search(delta)
+		State.ATTACK:
+			_process_attack(delta)
+		State.COOLDOWN:
+			_process_cooldown(delta)
+		State.STUNNED:
+			_process_stunned(delta)
 
-	if _stan == Stan.PATROL or _stan == Stan.SZUKANIE:
-		_sprawdz_teleport(delta)
+	if _state == State.PATROL or _state == State.SEARCH:
+		_check_far_teleport(delta)
 
-	move_and_slide()
-	_po_ruchu(delta)
-	_sprawdz_postep(delta)
-
-
-func _grawitacja(delta: float) -> void:
-	if is_on_floor():
-		velocity.y = minf(velocity.y, 0.0)
-	else:
-		velocity.y -= _g * delta
+	step_entity_physics(delta)
+	_update_animation()
+	_check_stuck_progress(delta)
 
 
-# Wróg idzie do celu, ale stoi w miejscu (zablokowane drzwi, zaklinowanie): wybiera nowy cel.
-func _sprawdz_postep(delta: float) -> void:
-	if not _chce_isc:
-		_t_postepu = 0.0
-		_poz_postepu = global_position
+func _on_slide_collision(_collision: KinematicCollision3D, collider: Object) -> void:
+	var door := collider as InteraktywnyZawias
+	if door != null:
+		door.popchnij(3.0)
+
+
+func _play_footstep() -> void:
+	if footstep_sounds.is_empty():
 		return
-	if global_position.distance_to(_poz_postepu) > 0.6:
-		_poz_postepu = global_position
-		_t_postepu = 0.0
+	_step_player.stream = footstep_sounds.pick_random()
+	_step_player.pitch_scale = randf_range(0.9, 1.1)
+	_step_player.play()
+
+
+func _check_stuck_progress(delta: float) -> void:
+	if not _wants_to_move:
+		_stuck_timer = 0.0
+		_last_progress_pos = global_position
 		return
-	_t_postepu += delta
-	if _t_postepu < maxf(czas_zaklinowania, 0.5):
+	if global_position.distance_to(_last_progress_pos) > 0.6:
+		_last_progress_pos = global_position
+		_stuck_timer = 0.0
 		return
-	_t_postepu = 0.0
-	_poz_postepu = global_position
+
+	_stuck_timer += delta
+	if _stuck_timer < maxf(czas_zaklinowania, 0.5):
+		return
+
+	_stuck_timer = 0.0
+	_last_progress_pos = global_position
 	if debug_stan:
-		print("[lowca] zaklinowany w stanie ", Stan.keys()[_stan], ", wybiera nowy cel")
-	match _stan:
-		Stan.PATROL:
-			_ma_cel_patrolu = false
-			_czeka = 0.0
-		Stan.SLEDZENIE, Stan.SZUKANIE:
-			_ustaw_stan(Stan.PATROL)
-		_:
-			pass   # w pościgu zostaje: zgubienie gracza załatwia czas_zgubienia
+		print("[lowca] stuck in state ", State.keys()[_state], ", picking new target")
+
+	match _state:
+		State.PATROL:
+			_has_patrol_target = false
+			_wait_timer = 0.0
+		State.INVESTIGATE, State.SEARCH:
+			_set_state(State.PATROL)
 
 
-# ---------- Stany ----------
+# ---------- State Machine ----------
 
-func _ustaw_stan(s: Stan) -> void:
-	if s == _stan:
+func _set_state(new_state: State) -> void:
+	if new_state == _state:
 		return
-	_stan = s
-	_t_stanu = 0.0
-	_zadano = false
-	_czeka = 0.0
-	_bez_widzenia = 0.0
-	_przelicz_t = 0.0
-	_t_postepu = 0.0
-	_anim_teraz = &""
-	if s == Stan.SZUKANIE:
-		_cel_szukania = _ostatnia_poz
-	elif s == Stan.PATROL:
-		_ma_cel_patrolu = false
-		_idx_trasy = -1   # po pościgu / szukaniu wraca do najbliższego punktu trasy
+	_state = new_state
+	_state_timer = 0.0
+	_attack_dealt = false
+	_wait_timer = 0.0
+	_time_without_sight = 0.0
+	_repath_timer = 0.0
+	_stuck_timer = 0.0
+	_current_anim = &""
+
+	if new_state == State.SEARCH:
+		_search_target = _last_known_pos
+	elif new_state == State.PATROL:
+		_has_patrol_target = false
+		_route_idx = -1
+
 	if debug_stan:
-		print("[lowca] stan: ", Stan.keys()[s])
+		print("[lowca] state: ", State.keys()[new_state])
 
 
-func _zacznij_poscig() -> void:
-	if _stan == Stan.POSCIG or _stan == Stan.USPIONY:
+func _start_chase() -> void:
+	if _state == State.CHASE or _state == State.ASLEEP:
 		return
-	_ustaw_stan(Stan.POSCIG)
+	_set_state(State.CHASE)
 	czujnosc = 1.0
-	_graj_dzwiek(dzwiek_wykrycia)
-	var p := _poczytalnosc()
-	if p != null:
-		p.szok(sanity_za_wykrycie, true)
+	_play_sfx(dzwiek_wykrycia)
+	var sanity := _get_sanity()
+	if sanity != null:
+		sanity.szok(sanity_za_wykrycie, true)
 
 
-func _stan_patrol(delta: float) -> void:
-	if _czeka > 0.0:
-		_czeka -= delta
-		_stop(delta)
-		_rozgladaj_na_punkcie(delta)
+func _process_patrol(delta: float) -> void:
+	if _wait_timer > 0.0:
+		_wait_timer -= delta
+		stop_horizontal(przyspieszenie * 1.5, delta)
+		_dwell_scan_timer += delta
+		rotation.y = _dwell_yaw + sin(_dwell_scan_timer * 1.1) * deg_to_rad(_dwell_scan_angle)
 		return
-	if not _ma_cel_patrolu:
-		_cel_patrolu = _wybierz_cel_patrolu()
-		_ma_cel_patrolu = true
-		_czas_celu = 0.0
-	_czas_celu += delta
-	if _idz_do(_cel_patrolu, predkosc_patrolu, delta) or _czas_celu > 25.0:
-		_zacznij_postoj()
-		_ma_cel_patrolu = false
+
+	if not _has_patrol_target:
+		_patrol_target = _pick_patrol_target()
+		_has_patrol_target = true
+		_patrol_target_timer = 0.0
+
+	_patrol_target_timer += delta
+	if _move_toward_point(_patrol_target, predkosc_patrolu, delta) or _patrol_target_timer > 25.0:
+		_begin_patrol_dwell()
+		_has_patrol_target = false
 
 
-# Postój na punkcie: czas i zakres rozglądania z trasy (albo losowo, gdy trasy brak)
-func _zacznij_postoj() -> void:
-	_yaw_postoju = rotation.y
-	_t_rozgl = 0.0
-	if _trasa_ok() and _idx_trasy >= 0:
-		_czeka = trasa.czas_postoju(_idx_trasy)
-		_kat_postoju = trasa.kat_postoju(_idx_trasy)
+func _begin_patrol_dwell() -> void:
+	_dwell_yaw = rotation.y
+	_dwell_scan_timer = 0.0
+	if _is_route_valid() and _route_idx >= 0:
+		_wait_timer = trasa.czas_postoju(_route_idx)
+		_dwell_scan_angle = trasa.kat_postoju(_route_idx)
 	else:
-		_czeka = randf_range(2.0, 5.0)
-		_kat_postoju = 70.0
+		_wait_timer = randf_range(2.0, 5.0)
+		_dwell_scan_angle = 70.0
 
 
-# Kołysanie wokół kierunku dojścia: stożek widzenia sam "skanuje" otoczenie
-func _rozgladaj_na_punkcie(delta: float) -> void:
-	_t_rozgl += delta
-	rotation.y = _yaw_postoju + sin(_t_rozgl * 1.1) * deg_to_rad(_kat_postoju)
+func _process_investigate(delta: float) -> void:
+	if _move_toward_point(_last_known_pos, predkosc_sledzenia, delta) or _state_timer > 20.0:
+		_set_state(State.SEARCH)
 
 
-func _stan_sledzenie(delta: float) -> void:
-	if _idz_do(_ostatnia_poz, predkosc_sledzenia, delta) or _t_stanu > 20.0:
-		_ustaw_stan(Stan.SZUKANIE)
-
-
-func _stan_poscig(delta: float) -> void:
-	if _widzi:
-		_bez_widzenia = 0.0
-		_ostatnia_poz = gracz.global_position
+func _process_chase(delta: float) -> void:
+	if _can_see_player:
+		_time_without_sight = 0.0
+		_last_known_pos = gracz.global_position
 	else:
-		_bez_widzenia += delta
+		_time_without_sight += delta
 
-	if _los and _dystans_plaski() <= zasieg_ataku:
-		_ustaw_stan(Stan.ATAK)
-	elif _bez_widzenia >= czas_zgubienia:
-		_graj_dzwiek(dzwiek_utraty)
+	if _has_los and _planar_distance_to_player() <= zasieg_ataku:
+		_set_state(State.ATTACK)
+	elif _time_without_sight >= czas_zgubienia:
+		_play_sfx(dzwiek_utraty)
 		czujnosc = 0.3
-		_ustaw_stan(Stan.SZUKANIE)
+		_set_state(State.SEARCH)
 	else:
-		_idz_do(_ostatnia_poz, _predkosc_poscigu(), delta)
+		var chase_speed := predkosc_poscigu * lerpf(1.0, 1.15, _get_fear_level())
+		_move_toward_point(_last_known_pos, chase_speed, delta)
 
 
-func _stan_szukanie(delta: float) -> void:
-	if _czeka > 0.0:
-		_czeka -= delta
-		_stop(delta)
-		_rozgladaj(delta)
-	elif _idz_do(_cel_szukania, predkosc_sledzenia, delta):
-		_czeka = randf_range(1.0, 2.2)
-		_cel_szukania = _punkt_na_siatce(
-				_ostatnia_poz + Vector3(randf_range(-5.0, 5.0), 0.0, randf_range(-5.0, 5.0)))
-	if _t_stanu >= czas_szukania + 4.0:
-		_ustaw_stan(Stan.PATROL)
+func _process_search(delta: float) -> void:
+	if _wait_timer > 0.0:
+		_wait_timer -= delta
+		stop_horizontal(przyspieszenie * 1.5, delta)
+		rotation.y += sin(Time.get_ticks_msec() / 700.0) * delta * 1.2
+	elif _move_toward_point(_search_target, predkosc_sledzenia, delta):
+		_wait_timer = randf_range(1.0, 2.2)
+		var random_offset := Vector3(randf_range(-5.0, 5.0), 0.0, randf_range(-5.0, 5.0))
+		_search_target = _snap_to_navmesh(_last_known_pos + random_offset)
+
+	if _state_timer >= czas_szukania + 4.0:
+		_set_state(State.PATROL)
 
 
-func _stan_atak(delta: float) -> void:
-	_stop(delta)
-	_obroc_do(gracz.global_position, delta)
-	if not _zadano and _t_stanu >= opoznienie_ciosu:
-		_zadano = true
-		_zadaj_cios()
-	if _t_stanu >= czas_ataku:
-		_ustaw_stan(Stan.ODPOCZYNEK)
+func _process_attack(delta: float) -> void:
+	stop_horizontal(przyspieszenie * 1.5, delta)
+	_rotate_toward_point(gracz.global_position, delta)
+	if not _attack_dealt and _state_timer >= opoznienie_ciosu:
+		_attack_dealt = true
+		_execute_attack()
+	if _state_timer >= czas_ataku:
+		_set_state(State.COOLDOWN)
 
 
-func _stan_odpoczynek(delta: float) -> void:
-	_stop(delta)
-	if _t_stanu >= odpoczynek_po_ataku:
-		_ostatnia_poz = gracz.global_position
-		_ustaw_stan(Stan.POSCIG if _widzi else Stan.SZUKANIE)
+func _process_cooldown(delta: float) -> void:
+	stop_horizontal(przyspieszenie * 1.5, delta)
+	if _state_timer >= odpoczynek_po_ataku:
+		_last_known_pos = gracz.global_position
+		_set_state(State.CHASE if _can_see_player else State.SEARCH)
 
 
-func _stan_ogluszony(delta: float) -> void:
-	_stop(delta)
-	if _t_stanu >= czas_ogluszenia:
-		_ostatnia_poz = gracz.global_position
-		_ustaw_stan(Stan.POSCIG if _widzi else Stan.SZUKANIE)
+func _process_stunned(delta: float) -> void:
+	stop_horizontal(przyspieszenie * 1.5, delta)
+	if _state_timer >= czas_ogluszenia:
+		_last_known_pos = gracz.global_position
+		_set_state(State.CHASE if _can_see_player else State.SEARCH)
 
 
-func _zadaj_cios() -> void:
-	_graj_dzwiek(dzwiek_ataku)
-	if _dystans_plaski() > zasieg_ataku * 1.5:
-		return   # gracz zdążył odskoczyć
+func _execute_attack() -> void:
+	_play_sfx(dzwiek_ataku)
+	if _planar_distance_to_player() > zasieg_ataku * 1.5:
+		return
 	gracz.take_damage(obrazenia)
-	var p := _poczytalnosc()
-	if p != null:
-		p.zmniejsz(sanity_za_cios)
-	# tween na graczu (nie na wrogu): jeśli wróg zniknie w trakcie, wstrząs i tak się wyzeruje
+	var sanity := _get_sanity()
+	if sanity != null:
+		sanity.zmniejsz(sanity_za_cios)
+
 	var tw := gracz.create_tween()
 	for i in 5:
-		var losowy := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * 0.12
-		tw.tween_property(gracz, "shake_offset", losowy, 0.04)
+		var offset := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * 0.12
+		tw.tween_property(gracz, "shake_offset", offset, 0.04)
 	tw.tween_property(gracz, "shake_offset", Vector2.ZERO, 0.06)
 
 
-func _oglusz() -> void:
-	_oslep = 0.0
-	_odp_oslep = czas_ogluszenia + 3.0
-	_ustaw_stan(Stan.OGLUSZONY)
-	_graj_dzwiek(dzwiek_ogluszenia)
+func _apply_stun() -> void:
+	_blind_accum = 0.0
+	_blind_immunity = czas_ogluszenia + 3.0
+	_set_state(State.STUNNED)
+	_play_sfx(dzwiek_ogluszenia)
 
 
-# ---------- Zmysły ----------
+# ---------- Senses (Vision, Hearing, Flashlight Stun) ----------
 
-func _promien_wolny(od: Vector3, do: Vector3) -> bool:
-	var q := PhysicsRayQueryParameters3D.create(od, do, maska_swiata, [get_rid(), gracz.get_rid()])
-	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
-
-
-func _zmysly(_delta: float) -> void:
-	_dystans = global_position.distance_to(gracz.global_position)
-	var oczy_poz := global_position + Vector3.UP * wysokosc_oczu
-	var glowa := _kamera.global_position
-	_los = false
-	if _dystans < 45.0:
-		_los = _promien_wolny(oczy_poz, glowa) \
-				or _promien_wolny(oczy_poz, (glowa + gracz.global_position) * 0.5)
-	_widzi = _los and _dystans <= _zasieg_wzroku() and _w_stozku(glowa)
+func _update_senses(_delta: float) -> void:
+	_dist_to_player = global_position.distance_to(gracz.global_position)
+	var eye_pos := global_position + Vector3.UP * wysokosc_oczu
+	var head_pos := _camera.global_position
+	_has_los = false
+	if _dist_to_player < 45.0:
+		_has_los = has_line_of_sight(eye_pos, head_pos) \
+				or has_line_of_sight(eye_pos, (head_pos + gracz.global_position) * 0.5)
+	_can_see_player = _has_los and _dist_to_player <= _get_effective_sight_range() and _is_in_fov(head_pos)
 
 
-func _zasieg_wzroku() -> float:
-	var z := zasieg_wzroku
-	var l := gracz.flashlight
-	if l != null and l.is_on:
-		z = zasieg_z_latarka
+func _get_effective_sight_range() -> float:
+	var range_val := zasieg_wzroku
+	var light: HeldItem = gracz.get_active_light_source()
+	if light != null:
+		var light_range := float(light.call("get_illumination_range")) if light.has_method("get_illumination_range") else 0.0
+		range_val = maxf(zasieg_z_latarka, light_range)
 	if gracz.get("_crouching"):
-		z *= mnoznik_kucania
-	if _stan == Stan.POSCIG:
-		z *= 1.5
-	return z * lerpf(1.0, 1.5, _strach())
+		range_val *= mnoznik_kucania
+	if _state == State.CHASE:
+		range_val *= 1.5
+	return range_val * lerpf(1.0, 1.5, _get_fear_level())
 
 
-func _w_stozku(cel: Vector3) -> bool:
-	var kier := cel - global_position
-	kier.y = 0.0
-	if kier.length() < 2.0:
+func _is_in_fov(target_pos: Vector3) -> bool:
+	var dir := target_pos - global_position
+	dir.y = 0.0
+	if dir.length() < 2.0:
 		return true
-	var przod := -global_transform.basis.z
-	przod.y = 0.0
-	return przod.normalized().angle_to(kier.normalized()) <= deg_to_rad(kat_widzenia * 0.5)
+	var forward := -global_transform.basis.z
+	forward.y = 0.0
+	return forward.normalized().angle_to(dir.normalized()) <= deg_to_rad(kat_widzenia * 0.5)
 
 
-func _aktualizuj_czujnosc(delta: float) -> void:
-	if _widzi:
-		var bliskosc := 1.0 - clampf(_dystans / maxf(_zasieg_wzroku(), 0.1), 0.0, 1.0)
-		czujnosc += delta / maxf(czas_wykrycia, 0.05) * lerpf(0.4, 1.6, bliskosc)
-		if _stan == Stan.POSCIG:
+func _update_alertness(delta: float) -> void:
+	if _can_see_player:
+		var proximity := 1.0 - clampf(_dist_to_player / maxf(_get_effective_sight_range(), 0.1), 0.0, 1.0)
+		czujnosc += delta / maxf(czas_wykrycia, 0.05) * lerpf(0.4, 1.6, proximity)
+		if _state == State.CHASE:
 			czujnosc = 1.0
 	else:
 		czujnosc = move_toward(czujnosc, 0.0, delta * 0.4)
 	czujnosc = clampf(czujnosc, 0.0, 1.0)
 
-	if _stan == Stan.PATROL or _stan == Stan.SLEDZENIE or _stan == Stan.SZUKANIE:
+	if _state in [State.PATROL, State.INVESTIGATE, State.SEARCH]:
 		if czujnosc >= 1.0:
-			_ostatnia_poz = gracz.global_position
-			_zacznij_poscig()
-		elif _widzi and czujnosc > 0.25 and _stan == Stan.PATROL:
-			_ostatnia_poz = gracz.global_position
-			_ustaw_stan(Stan.SLEDZENIE)
+			_last_known_pos = gracz.global_position
+			_start_chase()
+		elif _can_see_player and czujnosc > 0.25 and _state == State.PATROL:
+			_last_known_pos = gracz.global_position
+			_set_state(State.INVESTIGATE)
 
 
-func _promien_halasu() -> float:
-	# noclip w debug menu zatrzymuje fizykę gracza: bez tego _h_speed zamarza i wróg słyszy go wiecznie
-	if not gracz.is_physics_processing():
-		return 0.0
-	if float(gracz.get("_h_speed")) < 0.5:
+func _can_sound_reach(source_pos: Vector3) -> bool:
+	if gracz == null:
+		return true
+	var ear_pos := global_position + Vector3.UP * 1.2
+	var start := source_pos + Vector3.UP
+	var dir := ear_pos - start
+	var dist := dir.length()
+	if dist < 1.0:
+		return true
+	start += dir / dist * 0.6
+	return has_line_of_sight(start, ear_pos)
+
+
+func _get_player_noise_radius() -> float:
+	if not gracz.is_physics_processing() or float(gracz.get("_h_speed")) < 0.5:
 		return 0.0
 	if gracz.get("_sprinting"):
 		return zasieg_sprint
@@ -598,334 +576,266 @@ func _promien_halasu() -> float:
 	return zasieg_chod
 
 
-func _sprawdz_sluch(delta: float) -> void:
-	_slych_cd -= delta
-	if _slych_cd > 0.0:
+func _update_hearing(delta: float) -> void:
+	_hearing_cooldown -= delta
+	if _hearing_cooldown > 0.0:
 		return
-	var promien := _promien_halasu() * lerpf(1.0, 1.4, _strach())
-	if promien <= 0.0 or _dystans > promien:
+	var radius := _get_player_noise_radius() * lerpf(1.0, 1.4, _get_fear_level())
+	if radius <= 0.0 or _dist_to_player > radius:
 		return
-	if not _los and _dystans > promien * 0.6:
-		return   # ściany tłumią dźwięk
-	_slych_cd = 0.4
-	_uslyszano(gracz.global_position)
+	if not _has_los and _dist_to_player > radius * 0.6:
+		return
+	_hearing_cooldown = 0.4
+	_on_noise_heard(gracz.global_position)
 
 
-func _uslyszano(poz: Vector3) -> void:
-	if _stan == Stan.ATAK or _stan == Stan.ODPOCZYNEK or _stan == Stan.OGLUSZONY or _stan == Stan.USPIONY:
+func _on_noise_heard(pos: Vector3) -> void:
+	if _state in [State.ATTACK, State.COOLDOWN, State.STUNNED, State.ASLEEP]:
 		return
-	if _stan == Stan.POSCIG:
-		_ostatnia_poz = poz
+	if _state == State.CHASE:
+		_last_known_pos = pos
 		return
-	_ostatnia_poz = poz + Vector3(randf_range(-1.5, 1.5), 0.0, randf_range(-1.5, 1.5))
-	_ustaw_stan(Stan.SLEDZENIE)
-	_t_stanu = 0.0
+	_last_known_pos = pos + Vector3(randf_range(-1.5, 1.5), 0.0, randf_range(-1.5, 1.5))
+	_set_state(State.INVESTIGATE)
+	_state_timer = 0.0
 
 
-func _latarka_oslepia(delta: float) -> void:
-	_odp_oslep = maxf(_odp_oslep - delta, 0.0)
-	var l := gracz.flashlight
-	var trafia := false
-	if oslepianie_latarka and _odp_oslep <= 0.0 and _stan != Stan.OGLUSZONY and l != null and l.is_on:
-		var cel := global_position + Vector3.UP * 1.0
-		var od := _kamera.global_position
-		var do_wroga := cel - od
-		if do_wroga.length() <= zasieg_oslepiania:
-			var kat := rad_to_deg((-_kamera.global_transform.basis.z).angle_to(do_wroga))
-			trafia = kat <= kat_oslepiania and _promien_wolny(od, cel)
-	if trafia:
-		_oslep += delta
-		if _oslep >= czas_do_oglusz:
-			_oglusz()
+func _update_flashlight_stun(delta: float) -> void:
+	_blind_immunity = maxf(_blind_immunity - delta, 0.0)
+	var light: HeldItem = gracz.get_active_light_source()
+	var is_hit := false
+	if oslepianie_latarka and _blind_immunity <= 0.0 and _state != State.STUNNED \
+			and light != null and light.can_stun_enemies():
+		var chest_pos := global_position + Vector3.UP * 1.0
+		var cam_pos := _camera.global_position
+		var to_enemy := chest_pos - cam_pos
+		if to_enemy.length() <= zasieg_oslepiania:
+			var angle := rad_to_deg((-_camera.global_transform.basis.z).angle_to(to_enemy))
+			is_hit = angle <= kat_oslepiania and has_line_of_sight(cam_pos, chest_pos)
+
+	if is_hit:
+		_blind_accum += delta
+		if _blind_accum >= czas_do_oglusz:
+			_apply_stun()
 	else:
-		_oslep = maxf(_oslep - delta * 0.7, 0.0)
+		_blind_accum = maxf(_blind_accum - delta * 0.7, 0.0)
 
 
-# ---------- Ruch ----------
+# ---------- Navigation & Steering ----------
 
-func _przelicz_nav() -> void:
+func _validate_navigation() -> void:
 	if _agent == null:
 		return
-	var mapa := _agent.get_navigation_map()
-	# Sam region jeszcze nic nie znaczy: region z niewypieczoną siatką ma zerowy zasięg
-	# i agent nie znajdzie żadnej ścieżki (patrz _regiony_maja_siatke).
-	_nav_ok = mapa.is_valid() \
-			and NavigationServer3D.map_get_iteration_id(mapa) > 0 \
-			and _regiony_maja_siatke(mapa)
+	var map_rid := _agent.get_navigation_map()
+	if not map_rid.is_valid() or NavigationServer3D.map_get_iteration_id(map_rid) <= 0:
+		_nav_ready = false
+		return
+	for region in NavigationServer3D.map_get_regions(map_rid):
+		var bounds: AABB = NavigationServer3D.region_get_bounds(region)
+		if bounds.size.x > 0.0 and bounds.size.z > 0.0:
+			_nav_ready = true
+			return
+	_nav_ready = false
 
 
-# Czy jakikolwiek region mapy ma realną siatkę do chodzenia (a nie tylko węzeł w scenie).
-# Bez tego wróg "myśli", że nawigacja działa, i idzie na wprost przez ściany.
-func _regiony_maja_siatke(mapa: RID) -> bool:
-	for r in NavigationServer3D.map_get_regions(mapa):
-		var b: AABB = NavigationServer3D.region_get_bounds(r)
-		if b.size.x > 0.0 and b.size.z > 0.0:
-			return true
-	return false
+func _snap_to_navmesh(point: Vector3) -> Vector3:
+	if not _nav_ready:
+		return point
+	return NavigationServer3D.map_get_closest_point(_agent.get_navigation_map(), point)
 
 
-# Przyciąga punkt do siatki nawigacji (losowy punkt obok celu może leżeć w ścianie)
-func _punkt_na_siatce(p: Vector3) -> Vector3:
-	if not _nav_ok:
-		return p
-	return NavigationServer3D.map_get_closest_point(_agent.get_navigation_map(), p)
-
-
-# Zwraca true, gdy dotarł (albo ścieżka się skończyła)
-func _idz_do(cel: Vector3, predkosc: float, delta: float) -> bool:
-	var plasko := Vector2(cel.x - global_position.x, cel.z - global_position.z).length()
-	if plasko <= 1.0:
-		_stop(delta)
+func _move_toward_point(target: Vector3, speed: float, delta: float) -> bool:
+	var flat_dist := Vector2(target.x - global_position.x, target.z - global_position.z).length()
+	if flat_dist <= 1.0:
+		stop_horizontal(przyspieszenie * 1.5, delta)
 		return true
 
-	var kier := cel - global_position
-	if _nav_ok:
-		_przelicz_t -= delta
-		if _przelicz_t <= 0.0 or _agent.target_position.distance_to(cel) > 1.5:
-			_agent.target_position = cel
-			_przelicz_t = 0.2
+	var dir := target - global_position
+	if _nav_ready:
+		_repath_timer -= delta
+		if _repath_timer <= 0.0 or _agent.target_position.distance_to(target) > 1.5:
+			_agent.target_position = target
+			_repath_timer = 0.2
 		if _agent.is_navigation_finished():
-			_stop(delta)
+			stop_horizontal(przyspieszenie * 1.5, delta)
 			return true
-		kier = _agent.get_next_path_position() - global_position
+		dir = _agent.get_next_path_position() - global_position
 
-	kier.y = 0.0
-	if kier.length() < 0.05:
-		kier = Vector3(cel.x - global_position.x, 0.0, cel.z - global_position.z)
-	_chce_isc = true
-	_ruch(kier.normalized(), predkosc, delta)
+	dir.y = 0.0
+	if dir.length() < 0.05:
+		dir = Vector3(target.x - global_position.x, 0.0, target.z - global_position.z)
+
+	var norm_dir := dir.normalized()
+	_wants_to_move = true
+	move_horizontal(norm_dir * speed, przyspieszenie, delta)
+	_rotate_in_direction(norm_dir, delta)
 	return false
 
 
-func _ruch(kier: Vector3, predkosc: float, delta: float) -> void:
-	var cel_v := kier * predkosc
-	var h := Vector2(velocity.x, velocity.z).move_toward(Vector2(cel_v.x, cel_v.z), przyspieszenie * delta)
-	velocity.x = h.x
-	velocity.z = h.y
-	_obroc(kier, delta)
+func _rotate_in_direction(dir: Vector3, delta: float) -> void:
+	if dir.length() >= 0.01:
+		rotation.y = lerp_angle(rotation.y, atan2(-dir.x, -dir.z), 1.0 - exp(-predkosc_obrotu * delta))
 
 
-func _stop(delta: float) -> void:
-	var h := Vector2(velocity.x, velocity.z).move_toward(Vector2.ZERO, przyspieszenie * 1.5 * delta)
-	velocity.x = h.x
-	velocity.z = h.y
+func _rotate_toward_point(pos: Vector3, delta: float) -> void:
+	var dir := pos - global_position
+	dir.y = 0.0
+	_rotate_in_direction(dir, delta)
 
 
-func _obroc(kier: Vector3, delta: float) -> void:
-	if kier.length() < 0.01:
-		return
-	rotation.y = lerp_angle(rotation.y, atan2(-kier.x, -kier.z), 1.0 - exp(-predkosc_obrotu * delta))
+func _planar_distance_to_player() -> float:
+	return Vector2(gracz.global_position.x - global_position.x, gracz.global_position.z - global_position.z).length()
 
 
-func _obroc_do(poz: Vector3, delta: float) -> void:
-	var kier := poz - global_position
-	kier.y = 0.0
-	_obroc(kier, delta)
+# ---------- Patrol & Teleport ----------
 
-
-func _rozgladaj(delta: float) -> void:
-	rotation.y += sin(Time.get_ticks_msec() / 700.0) * delta * 1.2
-
-
-func _predkosc_poscigu() -> float:
-	return predkosc_poscigu * lerpf(1.0, 1.15, _strach())
-
-
-func _dystans_plaski() -> float:
-	return Vector2(gracz.global_position.x - global_position.x,
-			gracz.global_position.z - global_position.z).length()
-
-
-# ---------- Trasa i punkty patrolu ----------
-
-func _trasa_ok() -> bool:
+func _is_route_valid() -> bool:
 	return trasa != null and is_instance_valid(trasa) and trasa.ile() > 0
 
 
-func _punkty() -> Array:
-	var wynik: Array = []
-	if _trasa_ok():
-		for p in trasa.punkty():
-			wynik.append(p)
-		return wynik
+func _get_patrol_nodes() -> Array:
+	if _is_route_valid():
+		return trasa.punkty()
+	var valid_nodes: Array = []
 	for p in punkty_patrolu:
 		if p != null:
-			wynik.append(p)
-	if wynik.is_empty():
-		wynik = get_tree().get_nodes_in_group("punkt_patrolu")
-	return wynik
+			valid_nodes.append(p)
+	if valid_nodes.is_empty():
+		valid_nodes = get_tree().get_nodes_in_group("punkt_patrolu")
+	return valid_nodes
 
 
-func _wybierz_cel_patrolu() -> Vector3:
-	if _trasa_ok():
-		if _idx_trasy < 0:
-			_idx_trasy = trasa.najblizszy(global_position)
-			_kier_trasy = 1
+func _pick_patrol_target() -> Vector3:
+	if _is_route_valid():
+		if _route_idx < 0:
+			_route_idx = trasa.najblizszy(global_position)
+			_route_dir = 1
 		else:
-			var n := trasa.nastepny(_idx_trasy, _kier_trasy)
-			_idx_trasy = n.x
-			_kier_trasy = n.y
-		if debug_stan:
-			print("[lowca] cel trasy: punkt ", _idx_trasy)
-		return trasa.poz(_idx_trasy)
+			var next_step := trasa.nastepny(_route_idx, _route_dir)
+			_route_idx = next_step.x
+			_route_dir = next_step.y
+		return trasa.poz(_route_idx)
 
-	var pts := _punkty()
-	if not pts.is_empty():
+	var nodes := _get_patrol_nodes()
+	if not nodes.is_empty():
 		if randf() < sklonnosc_do_gracza:
-			var najblizszy: Node3D = pts[0]
-			for p in pts:
-				var n2 := p as Node3D
-				if n2.global_position.distance_to(gracz.global_position) \
-						< najblizszy.global_position.distance_to(gracz.global_position):
-					najblizszy = n2
-			return najblizszy.global_position
-		var daleko := pts.filter(func(p: Node3D) -> bool:
-			return p.global_position.distance_to(global_position) > 4.0)
-		if daleko.is_empty():
-			daleko = pts
-		return (daleko.pick_random() as Node3D).global_position
+			var closest: Node3D = nodes[0]
+			for n in nodes:
+				var candidate := n as Node3D
+				if candidate.global_position.distance_to(gracz.global_position) \
+						< closest.global_position.distance_to(gracz.global_position):
+					closest = candidate
+			return closest.global_position
 
-	if _nav_ok and NavigationServer3D.has_method("map_get_random_point"):
+		var distant := nodes.filter(func(p: Node3D) -> bool:
+			return p.global_position.distance_to(global_position) > 4.0)
+		return ((distant if not distant.is_empty() else nodes).pick_random() as Node3D).global_position
+
+	if _nav_ready and NavigationServer3D.has_method("map_get_random_point"):
 		return NavigationServer3D.call("map_get_random_point", _agent.get_navigation_map(), 1, true)
 	return global_position + Vector3(randf_range(-8.0, 8.0), 0.0, randf_range(-8.0, 8.0))
 
 
-func _sprawdz_teleport(delta: float) -> void:
+func _check_far_teleport(delta: float) -> void:
 	if not teleport_gdy_daleko:
 		return
-	if _dystans > dystans_teleportu and not _kamera.is_position_in_frustum(global_position + Vector3.UP):
-		_czas_daleko += delta
-		if _czas_daleko >= czas_poza_kadrem:
-			_przenies_blisko()
+	if _dist_to_player > dystans_teleportu and not _camera.is_position_in_frustum(global_position + Vector3.UP):
+		_far_offscreen_timer += delta
+		if _far_offscreen_timer >= czas_poza_kadrem:
+			_teleport_closer()
 	else:
-		_czas_daleko = 0.0
+		_far_offscreen_timer = 0.0
 
 
-func _przenies_blisko() -> void:
-	_czas_daleko = 0.0
-	var kandydaci: Array[Vector3] = []
-	for p in _punkty():
-		var poz: Vector3 = (p as Node3D).global_position
-		var d := poz.distance_to(gracz.global_position)
-		if d < teleport_min or d > teleport_max:
+func _teleport_closer() -> void:
+	_far_offscreen_timer = 0.0
+	var candidates: Array[Vector3] = []
+	for p in _get_patrol_nodes():
+		var pos := (p as Node3D).global_position
+		var dist := pos.distance_to(gracz.global_position)
+		if dist < teleport_min or dist > teleport_max:
 			continue
-		if _kamera.is_position_in_frustum(poz + Vector3.UP):
+		if _camera.is_position_in_frustum(pos + Vector3.UP) or has_line_of_sight(pos + Vector3.UP * 1.5, _camera.global_position):
 			continue
-		if _promien_wolny(poz + Vector3.UP * 1.5, _kamera.global_position):
-			continue
-		kandydaci.append(poz)
-	if kandydaci.is_empty():
+		candidates.append(pos)
+
+	if candidates.is_empty():
 		return
-	global_position = kandydaci.pick_random()
+	global_position = candidates.pick_random()
 	velocity = Vector3.ZERO
-	_ustaw_stan(Stan.PATROL)
-	_ma_cel_patrolu = false
+	_set_state(State.PATROL)
+	_has_patrol_target = false
 
 
-# ---------- Po ruchu: drzwi, kroki, animacja ----------
+# ---------- Animation & Audio ----------
 
-func _po_ruchu(delta: float) -> void:
-	for i in get_slide_collision_count():
-		var d := get_slide_collision(i).get_collider() as InteraktywnyZawias
-		if d != null:
-			d.popchnij(3.0)   # zablokowane drzwi i szuflady same odmówią
-
-	var h := Vector2(velocity.x, velocity.z).length()
-	if h > 0.3 and is_on_floor():
-		_dyst_kroku += h * delta
-		if _dyst_kroku >= krok_dystans:
-			_dyst_kroku = 0.0
-			_krok()
-	_animuj()
-
-
-func _krok() -> void:
-	if dzwieki_kroki.is_empty():
-		return
-	_sfx_kroki.stream = dzwieki_kroki.pick_random()
-	_sfx_kroki.pitch_scale = randf_range(0.9, 1.1)
-	_sfx_kroki.play()
-
-
-func _animuj() -> void:
+func _update_animation() -> void:
 	if _anim == null:
 		return
-	var h := Vector2(velocity.x, velocity.z).length()
-	var nazwa: StringName = anim_idle
-	if _stan == Stan.ATAK:
-		nazwa = anim_atak
-	elif h > predkosc_sledzenia + 0.6:
-		nazwa = anim_bieg
-	elif h > 0.3:
-		nazwa = anim_chod
-	var klucz := _rozwiaz_anim(nazwa)
-	if klucz == &"" or klucz == _anim_teraz:
+	var target_anim: StringName = anim_idle
+	if _state == State.ATTACK:
+		target_anim = anim_atak
+	elif _horizontal_speed > predkosc_sledzenia + 0.6:
+		target_anim = anim_bieg
+	elif _horizontal_speed > 0.3:
+		target_anim = anim_chod
+
+	var resolved := _resolve_anim_name(target_anim)
+	if resolved == &"" or resolved == _current_anim:
 		return
-	_anim_teraz = klucz
-	_anim.play(klucz, anim_blend)
+	_current_anim = resolved
+	_anim.play(resolved, anim_blend)
 
 
-func _rozwiaz_anim(nazwa: StringName) -> StringName:
-	if nazwa == &"":
+func _resolve_anim_name(anim_name: StringName) -> StringName:
+	if anim_name == &"":
 		return &""
-	if _anim_cache.has(nazwa):
-		return _anim_cache[nazwa]
-	var wynik: StringName = &""
-	if _anim.has_animation(nazwa):
-		wynik = nazwa
+	if _anim_cache.has(anim_name):
+		return _anim_cache[anim_name]
+
+	var result: StringName = &""
+	if _anim.has_animation(anim_name):
+		result = anim_name
 	else:
-		var szukana := String(nazwa).to_lower()
-		for a in _anim.get_animation_list():
-			if String(a).to_lower().contains(szukana):
-				wynik = StringName(a)
+		var lower := String(anim_name).to_lower()
+		for available in _anim.get_animation_list():
+			if String(available).to_lower().contains(lower):
+				result = StringName(available)
 				break
-	if wynik == &"":
-		push_warning("Lowca: nie znaleziono animacji '%s' (dostępne: %s)" % [nazwa, _anim.get_animation_list()])
-	elif nazwa != anim_atak:
-		var an := _anim.get_animation(wynik)
-		if an != null:
-			an.loop_mode = Animation.LOOP_LINEAR
-	_anim_cache[nazwa] = wynik
-	return wynik
+
+	if result == &"":
+		push_warning("Lowca: animation '%s' not found (available: %s)" % [anim_name, _anim.get_animation_list()])
+	elif anim_name != anim_atak:
+		var anim_res := _anim.get_animation(result)
+		if anim_res != null:
+			anim_res.loop_mode = Animation.LOOP_LINEAR
+
+	_anim_cache[anim_name] = result
+	return result
 
 
-# ---------- Dźwięk i pomocnicze ----------
-
-func _zrob_3d() -> AudioStreamPlayer3D:
-	var p := AudioStreamPlayer3D.new()
-	p.volume_db = glosnosc_db
-	p.unit_size = unit_size
-	p.max_distance = max_dystans_dzwieku
-	p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
-	add_child(p)
-	p.position.y = 1.2
-	return p
-
-
-func _zbuduj_audio() -> void:
-	_sfx = _zrob_3d()
-	_sfx_kroki = _zrob_3d()
-	_sfx_kroki.position.y = 0.1
+func _setup_audio() -> void:
+	_sfx_player = create_audio_player_3d(1.2, glosnosc_db, unit_size, max_dystans_dzwieku)
+	_step_player = create_audio_player_3d(0.1, glosnosc_db, unit_size, max_dystans_dzwieku)
 	if dzwiek_ambient != null:
-		_amb = _zrob_3d()
-		_amb.stream = dzwiek_ambient
+		_ambient_player = create_audio_player_3d(1.2, glosnosc_db, unit_size, max_dystans_dzwieku)
+		_ambient_player.stream = dzwiek_ambient
 		if not AudioLoop.zapetl(dzwiek_ambient):
-			_amb.finished.connect(_amb.play)
+			_ambient_player.finished.connect(_ambient_player.play)
 
 
-func _graj_dzwiek(s: AudioStream) -> void:
-	if s == null:
-		return
-	_sfx.stream = s
-	_sfx.play()
+func _play_sfx(stream: AudioStream) -> void:
+	if stream != null:
+		_sfx_player.stream = stream
+		_sfx_player.play()
 
 
-func _poczytalnosc() -> Poczytalnosc:
-	if not is_instance_valid(_san):
-		_san = get_tree().get_first_node_in_group("poczytalnosc") as Poczytalnosc
-	return _san
+func _get_sanity() -> Poczytalnosc:
+	if not is_instance_valid(_sanity):
+		_sanity = get_tree().get_first_node_in_group("poczytalnosc") as Poczytalnosc
+	return _sanity
 
 
-func _strach() -> float:
-	var p := _poczytalnosc()
-	return p.poziom_strachu() if p != null else 0.0	
+func _get_fear_level() -> float:
+	var sanity := _get_sanity()
+	return sanity.poziom_strachu() if sanity != null else 0.0

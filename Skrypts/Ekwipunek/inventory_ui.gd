@@ -1,17 +1,12 @@
 class_name InventoryUI
 extends CanvasLayer
-# Ekwipunek budowany w kodzie. Tworzy go player (character_body_3d.gd), otwierany klawiszem Tab.
-#
-# - sama siatka ikon (bez napisów); nazwa i opis pojawiają się w podpowiedzi po najechaniu myszką
-# - rozmiar slotów, odstępy i czcionki liczone z rozmiaru okna (przelicza się przy zmianie rozdzielczości)
-# - LPM = zaznacz, dwuklik lub PPM = użyj, ŚPM = obejrzyj model 3D, przyciski na dole: OBEJRZYJ / UŻYJ / WYRZUĆ
-# - przedmiot bez ikony dostaje wygenerowany znak zastępczy (pierścień)
+## Grid Inventory UI (toggled via Tab).
+## Supports drag-and-drop sorting/stacking, 3D inspection, item use, and dropping.
 
 const PodgladScript := preload("res://Skrypts/Ekwipunek/podglad_przedmiot.gd")
 
-const KOLUMNY := 5
+const COLUMNS := 5
 
-# ---------- Paleta (ciemna, wypłowiała, krew i rdza) ----------
 const COL_DIM := Color(0.0, 0.0, 0.0, 0.74)
 const COL_PANEL := Color(0.030, 0.024, 0.027, 0.97)
 const COL_PANEL_BORDER := Color(0.30, 0.04, 0.04)
@@ -35,58 +30,48 @@ var _inv: Node
 var _root: Control
 var _panel: PanelContainer
 var _box: VBoxContainer
-var _siatka: GridContainer
-var _linia: ColorRect
-var _sloty: Array[Dictionary] = []   # {"root": Control, "tlo": Panel, "ikona": TextureRect, "ilosc": Label}
-var _btn_obejrzyj: Button
-var _btn_uzyj: Button
-var _btn_wyrzuc: Button
+var _grid: GridContainer
+var _divider: ColorRect
+var _slots: Array[Dictionary] = []
+var _btn_inspect: Button
+var _btn_use: Button
+var _btn_drop: Button
 var _podglad: CanvasLayer
 
 var _tip: PanelContainer
 var _tip_box: VBoxContainer
-var _tip_nazwa: Label
-var _tip_linia: ColorRect
-var _tip_opis: Label
-var _tip_podpowiedz: Label
+var _tip_name: Label
+var _tip_line: ColorRect
+var _tip_desc: Label
+var _tip_hint: Label
 
-var _wybrany: int = -1
-var _hover: int = -1
-var _przeciaga: bool = false   # trwa przeciąganie przedmiotu
-var _drag_z: int = -1           # slot, z którego przeciągamy
-var _drop_cel: int = -1         # slot pod kursorem w trakcie przeciągania
-var _rozmiar_slotu: int = 80
+var _selected: int = -1
+var _hovered: int = -1
+var _dragging: bool = false
+var _drag_from: int = -1
+var _drop_target: int = -1
+var _slot_size: int = 80
 
 var _font: Font
 var _placeholder: Texture2D
-
-var _st_panel: StyleBoxFlat
-var _st_zwykly: StyleBoxFlat
-var _st_hover: StyleBoxFlat
-var _st_wybrany: StyleBoxFlat
-var _st_pusty: StyleBoxFlat
-var _st_tip: StyleBoxFlat
-var _st_btn: StyleBoxFlat
-var _st_btn_hover: StyleBoxFlat
-var _st_btn_pressed: StyleBoxFlat
-var _st_btn_off: StyleBoxFlat
+var _styles: Dictionary = {}
 
 
 func _ready() -> void:
-	layer = 3   # nad HUD (2), pod podglądem (4) i jumpscare (100+)
+	layer = 3
 	visible = false
 	set_process(false)
 	_inv = get_node_or_null("/root/Inventory")
 	if _inv == null:
-		push_warning("InventoryUI: brak autoloadu 'Inventory' (Project Settings -> Globals -> Autoload)")
+		push_warning("InventoryUI: missing 'Inventory' autoload.")
 		return
-	_font = _zrob_font()
-	_placeholder = _zrob_placeholder()
-	_zbuduj()
+	_font = _create_font()
+	_placeholder = _create_placeholder()
+	_build_ui()
 	_podglad = PodgladScript.new()
 	add_child(_podglad)
-	_inv.zmieniono.connect(_odswiez)
-	get_viewport().size_changed.connect(_uklad)
+	_inv.zmieniono.connect(_refresh)
+	get_viewport().size_changed.connect(_layout)
 
 
 func otworz() -> void:
@@ -94,11 +79,11 @@ func otworz() -> void:
 		return
 	otwarty = true
 	visible = true
-	_wybrany = -1
-	_hover = -1
+	_selected = -1
+	_hovered = -1
 	_tip.visible = false
-	_uklad()
-	_odswiez()
+	_layout()
+	_refresh()
 	set_process(true)
 
 
@@ -107,258 +92,244 @@ func zamknij() -> void:
 		_podglad.zamknij()
 	otwarty = false
 	visible = false
-	_hover = -1
+	_hovered = -1
 	if _tip != null:
 		_tip.visible = false
 	set_process(false)
 
 
-# ---------- Budowa ----------
+# ---------- UI Construction ----------
 
-func _zbuduj() -> void:
-	_zrob_style()
+func _build_ui() -> void:
+	_init_styles()
 
 	_root = Control.new()
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_root.mouse_filter = Control.MOUSE_FILTER_STOP   # klik w tło nie przechodzi do gry
+	_root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(_root)
 
-	var tlo := ColorRect.new()
-	tlo.color = COL_DIM
-	tlo.set_anchors_preset(Control.PRESET_FULL_RECT)
-	tlo.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(tlo)
+	var bg := ColorRect.new()
+	bg.color = COL_DIM
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(bg)
 
-	var centrum := CenterContainer.new()
-	centrum.set_anchors_preset(Control.PRESET_FULL_RECT)
-	centrum.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(centrum)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(center)
 
 	_panel = PanelContainer.new()
-	_panel.add_theme_stylebox_override("panel", _st_panel)
-	centrum.add_child(_panel)
+	_panel.add_theme_stylebox_override("panel", _styles["panel"])
+	center.add_child(_panel)
 
 	_box = VBoxContainer.new()
 	_panel.add_child(_box)
 
-	_siatka = GridContainer.new()
-	_siatka.columns = KOLUMNY
-	_box.add_child(_siatka)
+	_grid = GridContainer.new()
+	_grid.columns = COLUMNS
+	_box.add_child(_grid)
 
-	_linia = ColorRect.new()
-	_linia.color = Color(COL_PANEL_BORDER, 0.8)
-	_linia.custom_minimum_size = Vector2(0, 2)
-	_box.add_child(_linia)
+	_divider = ColorRect.new()
+	_divider.color = Color(COL_PANEL_BORDER, 0.8)
+	_divider.custom_minimum_size = Vector2(0, 2)
+	_box.add_child(_divider)
 
-	var akcje := HBoxContainer.new()
-	akcje.alignment = BoxContainer.ALIGNMENT_CENTER
-	_box.add_child(akcje)
-	_btn_obejrzyj = _zrob_przycisk("OBEJRZYJ", _obejrzyj)
-	akcje.add_child(_btn_obejrzyj)
-	_btn_uzyj = _zrob_przycisk("UŻYJ", _uzyj)
-	akcje.add_child(_btn_uzyj)
-	_btn_wyrzuc = _zrob_przycisk("WYRZUĆ", _wyrzuc)
-	akcje.add_child(_btn_wyrzuc)
+	var actions := HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_CENTER
+	_box.add_child(actions)
+	_btn_inspect = _make_button("OBEJRZYJ", _on_inspect_pressed)
+	_btn_use = _make_button("UŻYJ", _on_use_pressed)
+	_btn_drop = _make_button("WYRZUĆ", _on_drop_pressed)
+	for btn in [_btn_inspect, _btn_use, _btn_drop]:
+		actions.add_child(btn)
 
 	for i in _inv.ROZMIAR:
-		_sloty.append(_zrob_slot(i))
+		_slots.append(_make_slot(i))
 
-	_zbuduj_tip()   # ostatnie dziecko = rysowane na wierzchu
-	_uklad()
-
-
-func _zrob_style() -> void:
-	_st_panel = _styl(COL_PANEL, COL_PANEL_BORDER)
-	_st_panel.shadow_color = COL_PANEL_SHADOW
-	_st_panel.shadow_size = 22
-	_st_zwykly = _styl(COL_SLOT, COL_SLOT_BORDER)
-	_st_hover = _styl(COL_SLOT_HOVER, COL_SLOT_HOVER_BORDER)
-	_st_wybrany = _styl(COL_SLOT_SEL, COL_SLOT_SEL_BORDER)
-	_st_pusty = _styl(COL_EMPTY, COL_EMPTY_BORDER)
-	_st_tip = _styl(Color(0.025, 0.020, 0.022, 0.98), Color(0.50, 0.08, 0.06))
-	_st_btn = _styl(Color(0.10, 0.025, 0.025), Color(0.38, 0.06, 0.05))
-	_st_btn_hover = _styl(Color(0.19, 0.035, 0.030), Color(0.85, 0.15, 0.11))
-	_st_btn_pressed = _styl(Color(0.06, 0.012, 0.012), Color(0.55, 0.09, 0.07))
-	_st_btn_off = _styl(Color(0.05, 0.04, 0.042), Color(0.12, 0.09, 0.09))
+	_build_tooltip()
+	_layout()
 
 
-func _styl(tlo: Color, ramka: Color) -> StyleBoxFlat:
+func _init_styles() -> void:
+	_styles["panel"] = _make_style(COL_PANEL, COL_PANEL_BORDER)
+	_styles["panel"].shadow_color = COL_PANEL_SHADOW
+	_styles["panel"].shadow_size = 22
+	_styles["normal"] = _make_style(COL_SLOT, COL_SLOT_BORDER)
+	_styles["hover"] = _make_style(COL_SLOT_HOVER, COL_SLOT_HOVER_BORDER)
+	_styles["selected"] = _make_style(COL_SLOT_SEL, COL_SLOT_SEL_BORDER)
+	_styles["empty"] = _make_style(COL_EMPTY, COL_EMPTY_BORDER)
+	_styles["tip"] = _make_style(Color(0.025, 0.020, 0.022, 0.98), Color(0.50, 0.08, 0.06))
+	_styles["btn"] = _make_style(Color(0.10, 0.025, 0.025), Color(0.38, 0.06, 0.05))
+	_styles["btn_hover"] = _make_style(Color(0.19, 0.035, 0.030), Color(0.85, 0.15, 0.11))
+	_styles["btn_pressed"] = _make_style(Color(0.06, 0.012, 0.012), Color(0.55, 0.09, 0.07))
+	_styles["btn_off"] = _make_style(Color(0.05, 0.04, 0.042), Color(0.12, 0.09, 0.09))
+
+
+func _make_style(bg: Color, border: Color) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
-	s.bg_color = tlo
-	s.border_color = ramka
+	s.bg_color = bg
+	s.border_color = border
 	s.anti_aliasing = false
 	return s
 
 
-func _zrob_font() -> Font:
+func _create_font() -> Font:
 	var f := SystemFont.new()
-	f.font_names = PackedStringArray(
-		["Georgia", "Palatino Linotype", "Times New Roman", "DejaVu Serif", "serif"])
+	f.font_names = PackedStringArray(["Georgia", "Palatino Linotype", "Times New Roman", "DejaVu Serif", "serif"])
 	f.font_weight = 600
 	return f
 
 
-# Znak zastępczy dla przedmiotów bez ikony: pierścień z kropką w środku
-func _zrob_placeholder() -> Texture2D:
+func _create_placeholder() -> Texture2D:
 	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	var srodek := Vector2(31.5, 31.5)
-	var kolor := Color(0.55, 0.10, 0.08, 0.9)
+	var center := Vector2(31.5, 31.5)
+	var color := Color(0.55, 0.10, 0.08, 0.9)
 	for y in 64:
 		for x in 64:
-			var d := Vector2(x, y).distance_to(srodek)
-			if (d >= 17.0 and d <= 22.0) or d <= 4.5:
-				img.set_pixel(x, y, kolor)
-			else:
-				img.set_pixel(x, y, Color(0, 0, 0, 0))
+			var d := Vector2(x, y).distance_to(center)
+			img.set_pixel(x, y, color if ((d >= 17.0 and d <= 22.0) or d <= 4.5) else Color(0, 0, 0, 0))
 	return ImageTexture.create_from_image(img)
 
 
-func _zrob_przycisk(tekst: String, akcja: Callable) -> Button:
+func _make_button(label_text: String, callback: Callable) -> Button:
 	var b := Button.new()
-	b.text = tekst
+	b.text = label_text
 	b.focus_mode = Control.FOCUS_NONE
 	b.add_theme_font_override("font", _font)
 	b.add_theme_color_override("font_color", COL_TEXT)
 	b.add_theme_color_override("font_hover_color", Color(1.0, 0.85, 0.80))
 	b.add_theme_color_override("font_pressed_color", COL_BLOOD)
 	b.add_theme_color_override("font_disabled_color", Color(COL_TEXT_DIM, 0.5))
-	b.add_theme_stylebox_override("normal", _st_btn)
-	b.add_theme_stylebox_override("hover", _st_btn_hover)
-	b.add_theme_stylebox_override("pressed", _st_btn_pressed)
-	b.add_theme_stylebox_override("disabled", _st_btn_off)
-	b.pressed.connect(akcja)
+	b.add_theme_stylebox_override("normal", _styles["btn"])
+	b.add_theme_stylebox_override("hover", _styles["btn_hover"])
+	b.add_theme_stylebox_override("pressed", _styles["btn_pressed"])
+	b.add_theme_stylebox_override("disabled", _styles["btn_off"])
+	b.pressed.connect(callback)
 	return b
 
 
-func _zrob_slot(i: int) -> Dictionary:
+func _make_slot(i: int) -> Dictionary:
 	var r := Control.new()
 	r.mouse_filter = Control.MOUSE_FILTER_STOP
 	r.mouse_entered.connect(_on_slot_enter.bind(i))
 	r.mouse_exited.connect(_on_slot_exit.bind(i))
 	r.gui_input.connect(_on_slot_input.bind(i))
-	r.set_drag_forwarding(_drag_start.bind(i), _can_drop.bind(i), _drop.bind(i))
-	_siatka.add_child(r)
+	r.set_drag_forwarding(_on_drag_start.bind(i), _on_can_drop.bind(i), _on_drop.bind(i))
+	_grid.add_child(r)
 
-	var tlo := Panel.new()
-	tlo.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tlo.add_theme_stylebox_override("panel", _st_pusty)
-	r.add_child(tlo)
+	var bg := Panel.new()
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bg.add_theme_stylebox_override("panel", _styles["empty"])
+	r.add_child(bg)
 
-	var ikona := TextureRect.new()
-	ikona.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	ikona.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	ikona.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	r.add_child(ikona)
+	var icon := TextureRect.new()
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r.add_child(icon)
 
-	# mała liczba przy stosach (tylko gdy > 1)
-	var ilosc := Label.new()
-	ilosc.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	ilosc.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	ilosc.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ilosc.add_theme_font_override("font", _font)
-	ilosc.add_theme_color_override("font_color", COL_TEXT)
-	ilosc.add_theme_color_override("font_outline_color", Color.BLACK)
-	ilosc.add_theme_constant_override("outline_size", 4)
-	r.add_child(ilosc)
+	var count := Label.new()
+	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	count.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	count.add_theme_font_override("font", _font)
+	count.add_theme_color_override("font_color", COL_TEXT)
+	count.add_theme_color_override("font_outline_color", Color.BLACK)
+	count.add_theme_constant_override("outline_size", 4)
+	r.add_child(count)
 
-	return {"root": r, "tlo": tlo, "ikona": ikona, "ilosc": ilosc}
+	return {"root": r, "bg": bg, "icon": icon, "count": count}
 
 
-func _zbuduj_tip() -> void:
+func _build_tooltip() -> void:
 	_tip = PanelContainer.new()
 	_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tip.visible = false
-	_tip.add_theme_stylebox_override("panel", _st_tip)
+	_tip.add_theme_stylebox_override("panel", _styles["tip"])
 	_root.add_child(_tip)
 
 	_tip_box = VBoxContainer.new()
 	_tip_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tip.add_child(_tip_box)
 
-	_tip_nazwa = _zrob_etykiete(COL_BLOOD)
-	_tip_box.add_child(_tip_nazwa)
+	_tip_name = _make_tip_label(COL_BLOOD)
+	_tip_box.add_child(_tip_name)
 
-	_tip_linia = ColorRect.new()
-	_tip_linia.color = Color(0.45, 0.07, 0.05, 0.8)
-	_tip_linia.custom_minimum_size = Vector2(0, 1)
-	_tip_linia.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_tip_box.add_child(_tip_linia)
+	_tip_line = ColorRect.new()
+	_tip_line.color = Color(0.45, 0.07, 0.05, 0.8)
+	_tip_line.custom_minimum_size = Vector2(0, 1)
+	_tip_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tip_box.add_child(_tip_line)
 
-	_tip_opis = _zrob_etykiete(COL_TEXT)
-	_tip_box.add_child(_tip_opis)
+	_tip_desc = _make_tip_label(COL_TEXT)
+	_tip_box.add_child(_tip_desc)
 
-	_tip_podpowiedz = _zrob_etykiete(COL_TEXT_DIM)
-	_tip_podpowiedz.text = "PPM — użyj"
-	_tip_box.add_child(_tip_podpowiedz)
+	_tip_hint = _make_tip_label(COL_TEXT_DIM)
+	_tip_hint.text = "PPM — użyj"
+	_tip_box.add_child(_tip_hint)
 
 
-func _zrob_etykiete(kolor: Color) -> Label:
+func _make_tip_label(color: Color) -> Label:
 	var l := Label.new()
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	l.add_theme_font_override("font", _font)
-	l.add_theme_color_override("font_color", kolor)
+	l.add_theme_color_override("font_color", color)
 	return l
 
 
-# ---------- Skalowanie do rozdzielczości ----------
+# ---------- Responsive Layout ----------
 
-# Wszystkie rozmiary wynikają z rozmiaru slotu, a ten z mniejszego wymiaru okna
-func _uklad() -> void:
+func _layout() -> void:
 	if _root == null:
 		return
 	var vp := get_viewport().get_visible_rect().size
 	var s := clampi(int(minf(vp.y * 0.105, vp.x * 0.13)), 44, 132)
-	_rozmiar_slotu = s
+	_slot_size = s
 
-	var odstep := maxi(int(s * 0.07), 3)
-	var pad_ikony := int(s * 0.12)
-	var ramka := maxi(int(s / 48.0), 1)
-	var rog := maxi(int(s * 0.04), 2)
+	var gap := maxi(int(s * 0.07), 3)
+	var border := maxi(int(s / 48.0), 1)
+	var radius := maxi(int(s * 0.04), 2)
 
-	for st in [_st_panel, _st_zwykly, _st_hover, _st_wybrany, _st_pusty, _st_tip,
-			_st_btn, _st_btn_hover, _st_btn_pressed, _st_btn_off]:
-		st.set_border_width_all(ramka)
-		st.set_corner_radius_all(rog)
-	_st_panel.set_content_margin_all(int(s * 0.24))
-	_st_panel.shadow_size = int(s * 0.28)
-	_st_tip.set_content_margin_all(int(s * 0.14))
-	for st in [_st_btn, _st_btn_hover, _st_btn_pressed, _st_btn_off]:
+	for st: StyleBoxFlat in _styles.values():
+		st.set_border_width_all(border)
+		st.set_corner_radius_all(radius)
+	_styles["panel"].set_content_margin_all(int(s * 0.24))
+	_styles["panel"].shadow_size = int(s * 0.28)
+	_styles["tip"].set_content_margin_all(int(s * 0.14))
+	for key in ["btn", "btn_hover", "btn_pressed", "btn_off"]:
+		var st: StyleBoxFlat = _styles[key]
 		st.content_margin_left = int(s * 0.22)
 		st.content_margin_right = int(s * 0.22)
 		st.content_margin_top = int(s * 0.09)
 		st.content_margin_bottom = int(s * 0.09)
 
 	_box.add_theme_constant_override("separation", int(s * 0.2))
-	_siatka.add_theme_constant_override("h_separation", odstep)
-	_siatka.add_theme_constant_override("v_separation", odstep)
-	_linia.custom_minimum_size.y = maxi(ramka, 2)
-	(_btn_uzyj.get_parent() as HBoxContainer).add_theme_constant_override("separation", int(s * 0.2))
+	_grid.add_theme_constant_override("h_separation", gap)
+	_grid.add_theme_constant_override("v_separation", gap)
+	_divider.custom_minimum_size.y = maxi(border, 2)
+	(_btn_use.get_parent() as HBoxContainer).add_theme_constant_override("separation", int(s * 0.2))
 
-	var font_ilosc := clampi(int(s * 0.22), 11, 26)
-	for sl in _sloty:
-		var r := sl["root"] as Control
-		r.custom_minimum_size = Vector2(s, s)
-		(sl["tlo"] as Control).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		(sl["ikona"] as Control).set_anchors_and_offsets_preset(
-				Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, pad_ikony)
-		var il := sl["ilosc"] as Label
-		il.set_anchors_and_offsets_preset(
-				Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, int(s * 0.07))
-		il.add_theme_font_size_override("font_size", font_ilosc)
+	var count_font := clampi(int(s * 0.22), 11, 26)
+	for sl in _slots:
+		(sl["root"] as Control).custom_minimum_size = Vector2(s, s)
+		(sl["bg"] as Control).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		(sl["icon"] as Control).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, int(s * 0.12))
+		var lbl := sl["count"] as Label
+		lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, int(s * 0.07))
+		lbl.add_theme_font_size_override("font_size", count_font)
 
-	var font_btn := clampi(int(s * 0.26), 13, 30)
-	for b in [_btn_obejrzyj, _btn_uzyj, _btn_wyrzuc]:
-		b.add_theme_font_size_override("font_size", font_btn)
+	var btn_font := clampi(int(s * 0.26), 13, 30)
+	for b in [_btn_inspect, _btn_use, _btn_drop]:
+		b.add_theme_font_size_override("font_size", btn_font)
 
-	# podpowiedź o stałej szerokości, zawijanie tekstu
-	var szer := clampi(int(s * 3.0), 200, 460)
-	_tip_nazwa.custom_minimum_size.x = szer
-	_tip_opis.custom_minimum_size.x = szer
-	_tip_podpowiedz.custom_minimum_size.x = szer
-	_tip_nazwa.add_theme_font_size_override("font_size", clampi(int(s * 0.27), 16, 32))
-	_tip_opis.add_theme_font_size_override("font_size", clampi(int(s * 0.21), 13, 26))
-	_tip_podpowiedz.add_theme_font_size_override("font_size", clampi(int(s * 0.17), 11, 20))
+	var tip_w := clampi(int(s * 3.0), 200, 460)
+	for lbl in [_tip_name, _tip_desc, _tip_hint]:
+		lbl.custom_minimum_size.x = tip_w
+	_tip_name.add_theme_font_size_override("font_size", clampi(int(s * 0.27), 16, 32))
+	_tip_desc.add_theme_font_size_override("font_size", clampi(int(s * 0.21), 13, 26))
+	_tip_hint.add_theme_font_size_override("font_size", clampi(int(s * 0.17), 11, 20))
 	_tip_box.add_theme_constant_override("separation", int(s * 0.07))
 
 	_panel.reset_size()
@@ -366,273 +337,205 @@ func _uklad() -> void:
 		_tip.reset_size()
 
 
-# ---------- Odświeżanie ----------
+# ---------- State Refresh & Input ----------
 
-func _odswiez() -> void:
-	if _inv == null or _sloty.is_empty():
+func _refresh() -> void:
+	if _inv == null or _slots.is_empty():
 		return
-	if _wybrany >= 0 and _inv.sloty[_wybrany] == null:
-		_wybrany = -1
+	if _selected >= 0 and _inv.sloty[_selected] == null:
+		_selected = -1
 
-	for i in _sloty.size():
+	for i in _slots.size():
 		var slot = _inv.sloty[i]
-		var ikona := _sloty[i]["ikona"] as TextureRect
-		var ilosc := _sloty[i]["ilosc"] as Label
+		var icon := _slots[i]["icon"] as TextureRect
+		var count := _slots[i]["count"] as Label
 		if slot == null:
-			ikona.texture = null
-			ilosc.text = ""
+			icon.texture = null
+			count.text = ""
 		else:
-			var item: Item = slot.item
-			ikona.texture = item.ikona if item.ikona != null else _placeholder
-			ilosc.text = ("x%d" % slot.ilosc) if slot.ilosc > 1 else ""
-		ikona.modulate.a = 0.3 if (_przeciaga and i == _drag_z) else 1.0
-		_styl_slotu(i)
+			icon.texture = slot.item.ikona if slot.item.ikona != null else _placeholder
+			count.text = ("x%d" % slot.ilosc) if slot.ilosc > 1 else ""
+		icon.modulate.a = 0.3 if (_dragging and i == _drag_from) else 1.0
+		_apply_slot_style(i)
 
-	var wybrany_slot = null if _wybrany < 0 else _inv.sloty[_wybrany]
-	if wybrany_slot == null:
-		_btn_obejrzyj.disabled = true
-		_btn_uzyj.disabled = true
-		_btn_wyrzuc.disabled = true
-	else:
-		var it: Item = wybrany_slot.item
-		_btn_obejrzyj.disabled = false
-		_btn_uzyj.disabled = not _mozna_uzyc(it)
-		_btn_wyrzuc.disabled = false
-
-	_pokaz_tip()
+	var sel_slot = null if _selected < 0 else _inv.sloty[_selected]
+	_btn_inspect.disabled = sel_slot == null
+	_btn_use.disabled = sel_slot == null or not _can_use_item(sel_slot.item)
+	_btn_drop.disabled = sel_slot == null
+	_update_tooltip()
 
 
-func _styl_slotu(i: int) -> void:
-	var st: StyleBoxFlat
-	if _przeciaga and i == _drop_cel:
-		st = _st_hover
-	elif i == _wybrany:
-		st = _st_wybrany
+func _apply_slot_style(i: int) -> void:
+	var key := "normal"
+	if _dragging and i == _drop_target:
+		key = "hover"
+	elif i == _selected:
+		key = "selected"
 	elif _inv.sloty[i] == null:
-		st = _st_pusty
-	elif i == _hover:
-		st = _st_hover
-	else:
-		st = _st_zwykly
-	(_sloty[i]["tlo"] as Panel).add_theme_stylebox_override("panel", st)
+		key = "empty"
+	elif i == _hovered:
+		key = "hover"
+	(_slots[i]["bg"] as Panel).add_theme_stylebox_override("panel", _styles[key])
 
-
-# ---------- Mysz ----------
 
 func _on_slot_enter(i: int) -> void:
-	_hover = i
-	_styl_slotu(i)
-	_pokaz_tip()
+	_hovered = i
+	_apply_slot_style(i)
+	_update_tooltip()
 
 
 func _on_slot_exit(i: int) -> void:
-	if _hover != i:
-		return
-	_hover = -1
-	_styl_slotu(i)
-	_tip.visible = false
+	if _hovered == i:
+		_hovered = -1
+		_apply_slot_style(i)
+		_tip.visible = false
 
 
 func _on_slot_input(event: InputEvent, i: int) -> void:
 	if not (event is InputEventMouseButton and event.pressed):
 		return
 	if event.button_index == MOUSE_BUTTON_LEFT:
-		_wybierz(i)
+		_select(i)
 		if event.double_click:
-			_uzyj()
+			_on_use_pressed()
 	elif event.button_index == MOUSE_BUTTON_RIGHT:
-		_wybierz(i)
-		_uzyj()
+		_select(i)
+		_on_use_pressed()
 	elif event.button_index == MOUSE_BUTTON_MIDDLE:
-		_wybierz(i)
-		_obejrzyj()
+		_select(i)
+		_on_inspect_pressed()
 
 
-func _wybierz(i: int) -> void:
-	var poprzedni := _wybrany
-	_wybrany = i if _inv.sloty[i] != null else -1
-	if poprzedni >= 0 and poprzedni != _wybrany:
-		_styl_slotu(poprzedni)
-	_odswiez()
+func _select(i: int) -> void:
+	var prev := _selected
+	_selected = i if _inv.sloty[i] != null else -1
+	if prev >= 0 and prev != _selected:
+		_apply_slot_style(prev)
+	_refresh()
 
 
-# ---------- Podpowiedź ----------
-
-func _pokaz_tip() -> void:
-	if not otwarty or _przeciaga or _hover < 0 or _hover >= _sloty.size():
+func _update_tooltip() -> void:
+	if not otwarty or _dragging or _hovered < 0 or _hovered >= _slots.size():
 		_tip.visible = false
 		return
-	var slot = _inv.sloty[_hover]
+	var slot = _inv.sloty[_hovered]
 	if slot == null:
 		_tip.visible = false
 		return
 
 	var it: Item = slot.item
-	var ma_opis := it.opis.strip_edges() != ""
-	_tip_nazwa.text = it.nazwa
-	_tip_opis.text = it.opis
-	_tip_opis.visible = ma_opis
-	_tip_linia.visible = ma_opis
-	_tip_podpowiedz.visible = _mozna_uzyc(it)
+	var has_desc := it.opis.strip_edges() != ""
+	_tip_name.text = it.nazwa
+	_tip_desc.text = it.opis
+	_tip_desc.visible = has_desc
+	_tip_line.visible = has_desc
+	_tip_hint.visible = _can_use_item(it)
 	_tip.reset_size()
 	_tip.visible = true
-	_ustaw_pozycje_tip()
+	_position_tooltip()
 
 
-# Podpowiedź idzie za kursorem i nie wychodzi poza ekran
-func _ustaw_pozycje_tip() -> void:
+func _position_tooltip() -> void:
 	var vp := get_viewport().get_visible_rect().size
-	var mysz := get_viewport().get_mouse_position()
-	var rozm := _tip.get_combined_minimum_size()
-	var off := float(_rozmiar_slotu) * 0.3
-	var poz := mysz + Vector2(off, off)
-	if poz.x + rozm.x > vp.x:
-		poz.x = mysz.x - rozm.x - off * 0.5
-	if poz.y + rozm.y > vp.y:
-		poz.y = mysz.y - rozm.y - off * 0.5
-	poz.x = clampf(poz.x, 0.0, maxf(vp.x - rozm.x, 0.0))
-	poz.y = clampf(poz.y, 0.0, maxf(vp.y - rozm.y, 0.0))
-	_tip.position = poz
+	var mouse := get_viewport().get_mouse_position()
+	var size := _tip.get_combined_minimum_size()
+	var off := float(_slot_size) * 0.3
+	var pos := mouse + Vector2(off, off)
+	if pos.x + size.x > vp.x:
+		pos.x = mouse.x - size.x - off * 0.5
+	if pos.y + size.y > vp.y:
+		pos.y = mouse.y - size.y - off * 0.5
+	_tip.position = Vector2(clampf(pos.x, 0.0, maxf(vp.x - size.x, 0.0)), clampf(pos.y, 0.0, maxf(vp.y - size.y, 0.0)))
 
 
 func _process(_delta: float) -> void:
 	if _tip.visible:
-		_ustaw_pozycje_tip()
-	# zaznaczony slot lekko pulsuje (martwe, wolne "oddychanie" ramki)
-	if _wybrany >= 0:
-		var p := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 1000.0 * 2.2)
-		_st_wybrany.border_color = COL_SLOT_SEL_BORDER.darkened(0.4 * p)
+		_position_tooltip()
+	if _selected >= 0:
+		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 1000.0 * 2.2)
+		_styles["selected"].border_color = COL_SLOT_SEL_BORDER.darkened(0.4 * pulse)
 
 
-# ---------- Akcje ----------
+# ---------- Actions ----------
 
-# Bateria = przedmiot ładujący latarkę albo ten rozpoznany przez samą latarkę
-# (Battery Item / Battery Name), żeby UI i latarka zawsze zgadzały się co do tego, co jest baterią.
-func _jest_bateria(item: Item, latarka: Node) -> bool:
-	if item.laduje_baterie > 0.0:
-		return true
-	return latarka != null and bool(latarka.call("jest_bateria", item))
+func _can_use_item(item: Item) -> bool:
+	return item != null and item.uzywalny
 
 
-func _latarka() -> Node:
-	return gracz.get("flashlight") if gracz != null else null
-
-
-func _mozna_uzyc(item: Item) -> bool:
-	var latarka := _latarka()
-	if _jest_bateria(item, latarka):
-		return latarka != null and latarka.unlocked and not latarka.is_busy
-	return item.uzywalny
-
-
-# Otwiera podgląd 3D zaznaczonego przedmiotu (obracanie myszką na środku ekranu)
-func _obejrzyj() -> void:
-	if _wybrany < 0:
-		return
-	var slot = _inv.sloty[_wybrany]
-	if slot == null:
+func _on_inspect_pressed() -> void:
+	if _selected < 0 or _inv.sloty[_selected] == null:
 		return
 	_tip.visible = false
-	if not _podglad.pokaz(slot.item):
-		print("Nie można obejrzeć '", slot.item.nazwa, "' (brak modelu, szczegóły w ostrzeżeniach)")
+	_podglad.pokaz(_inv.sloty[_selected].item)
 
 
-func _uzyj() -> void:
-	if _wybrany < 0:
+func _on_use_pressed() -> void:
+	if _selected < 0 or _inv.sloty[_selected] == null:
 		return
-	var slot = _inv.sloty[_wybrany]
-	if slot == null:
-		return
-	var item: Item = slot.item
-	var latarka := _latarka()
-
-	# bateria: zamykamy ekwipunek i odpalamy to samo, co przytrzymanie F (animacja wymiany).
-	# Baterię zabiera sama latarka (Flashlight.probuj_przeladowac), więc tu niczego nie usuwamy.
-	if _jest_bateria(item, latarka):
-		if latarka == null or not latarka.unlocked or latarka.is_busy:
-			return
-		if gracz != null and gracz.has_method("_toggle_inventory"):
-			gracz.call("_toggle_inventory")   # zamyka okno i wraca do sterowania myszką
-		else:
-			zamknij()
-		latarka.call_deferred("probuj_przeladowac")
-		return
-
+	var item: Item = _inv.sloty[_selected].item
 	if item.uzyj(gracz):
-		_inv.usun(_wybrany, 1)
+		_inv.usun(_selected, 1)
 
 
-func _wyrzuc() -> void:
-	if _wybrany < 0:
+func _on_drop_pressed() -> void:
+	if _selected < 0 or _inv.sloty[_selected] == null:
 		return
-	var slot = _inv.sloty[_wybrany]
-	if slot == null:
-		return
-	var item: Item = slot.item
-	# usuwamy z ekwipunku tylko wtedy, gdy model faktycznie pojawił się na ziemi
-	if item.wyrzuc(gracz as Node3D):
-		print("Wyrzucono: ", item.nazwa)
-		_inv.usun(_wybrany, 1)
-	else:
-		print("Nie udało się wyrzucić '", item.nazwa, "' (szczegóły w ostrzeżeniach powyżej)")
+	var slot = _inv.sloty[_selected]
+	if slot.item.wyrzuc(gracz as Node3D, slot.state):
+		_inv.usun(_selected, 1)
 
 
-# ---------- Przeciąganie: przestawianie i układanie przedmiotów ----------
+# ---------- Drag & Drop ----------
 
-func _drag_start(_poz: Vector2, i: int) -> Variant:
-	if _inv == null:
+func _on_drag_start(_pos: Vector2, i: int) -> Variant:
+	if _inv == null or _inv.sloty[i] == null:
 		return null
-	var slot = _inv.sloty[i]
-	if slot == null:
-		return null
-	var item: Item = slot.item
-
-	var rozm := float(_rozmiar_slotu) * 0.9
-	var podglad := Control.new()
+	var item: Item = _inv.sloty[i].item
+	var size := float(_slot_size) * 0.9
+	var preview := Control.new()
 	var tr := TextureRect.new()
 	tr.texture = item.ikona if item.ikona != null else _placeholder
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tr.size = Vector2(rozm, rozm)
-	tr.position = -tr.size * 0.5   # ikona wycentrowana na kursorze
+	tr.size = Vector2(size, size)
+	tr.position = -tr.size * 0.5
 	tr.modulate = Color(1, 1, 1, 0.85)
-	podglad.add_child(tr)
-	(_sloty[i]["root"] as Control).set_drag_preview(podglad)
+	preview.add_child(tr)
+	(_slots[i]["root"] as Control).set_drag_preview(preview)
 
-	_przeciaga = true
-	_drag_z = i
-	_drop_cel = -1
+	_dragging = true
+	_drag_from = i
+	_drop_target = -1
 	_tip.visible = false
-	_wybrany = i
-	_odswiez()
+	_selected = i
+	_refresh()
 	return {"z": i}
 
 
-func _can_drop(_poz: Vector2, dane: Variant, i: int) -> bool:
-	if not (dane is Dictionary and dane.has("z")):
+func _on_can_drop(_pos: Vector2, data: Variant, i: int) -> bool:
+	if not (data is Dictionary and data.has("z")):
 		return false
-	if _drop_cel != i:
-		var stary := _drop_cel
-		_drop_cel = i
-		if stary >= 0:
-			_styl_slotu(stary)
-		_styl_slotu(i)
-	return int(dane["z"]) != i
+	if _drop_target != i:
+		var prev := _drop_target
+		_drop_target = i
+		if prev >= 0:
+			_apply_slot_style(prev)
+		_apply_slot_style(i)
+	return int(data["z"]) != i
 
 
-func _drop(_poz: Vector2, dane: Variant, i: int) -> void:
-	if not (dane is Dictionary and dane.has("z")):
-		return
-	_inv.przenies(int(dane["z"]), i)   # pusty slot = przeniesienie, ten sam przedmiot = scalenie, inny = zamiana
-	_wybrany = i if _inv.sloty[i] != null else -1
-	_odswiez()
+func _on_drop(_pos: Vector2, data: Variant, i: int) -> void:
+	if data is Dictionary and data.has("z"):
+		_inv.przenies(int(data["z"]), i)
+		_selected = i if _inv.sloty[i] != null else -1
+		_refresh()
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_DRAG_END:
-		_przeciaga = false
-		_drag_z = -1
-		_drop_cel = -1
-		if _inv != null and not _sloty.is_empty():
-			_odswiez()
+		_dragging = false
+		_drag_from = -1
+		_drop_target = -1
+		if _inv != null and not _slots.is_empty():
+			_refresh()
